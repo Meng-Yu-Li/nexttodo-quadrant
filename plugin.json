@@ -1,0 +1,51 @@
+{
+  "name": {
+    "zh": "四象限",
+    "en": "Quadrant"
+  },
+  "description": {
+    "zh": "把事项分成四格，长按拖动换格，写回象限星标与日历标记",
+    "en": "Four quadrants to drop tasks into, with badges and calendar marks"
+  },
+  "author": {
+    "name": "Meng-Yu-Li"
+  },
+  "version": "1.2.0",
+  "api": "1.3",
+  "categories": [
+    "view",
+    "tool"
+  ],
+  "icon": "icon.svg",
+  "screenshots": [
+    "screenshots/phone-quadrant.png",
+    "screenshots/phone-folder.png",
+    "screenshots/desktop-quadrant.png"
+  ],
+  "screens": [
+    "phone",
+    "computer"
+  ],
+  "permissions": [
+    "read",
+    "write"
+  ],
+  "badges": {
+    "filter": true,
+    "sort": {
+      "zh": "按象限",
+      "en": "By quadrant"
+    }
+  },
+  "pages": [
+    {
+      "id": "quadrant",
+      "title": {
+        "zh": "四象限",
+        "en": "Quadrant"
+      },
+      "icon": "icon.svg",
+      "file": "index.html"
+    }
+  ]
+}

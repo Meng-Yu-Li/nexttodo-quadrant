@@ -327,8 +327,9 @@ export function itemsByQuadrant(items: TaskInfo[], quadrant: QuadrantId): TaskIn
 }
 
 /* ───────────────── 旧版（1.0.x）留下的「重要」「紧急」标签 ─────────────────
- * 1.0.x 把象限写成 NextTodo 的标签，事项详情里会多出两个本体标签。
- * 1.1.0 起象限只存在插件里；这些函数只用来把旧标签认出来、迁一次、问用户要不要删。
+ * 1.0.x 把象限写成 NextTodo 的标签；1.1.0 起象限只存在插件里。
+ * 这里只做只读迁移：第一次打开时认出旧标签、把能还原的象限搬进插件自己的数据。
+ * 插件绝不修改或删除事项上的任何标签（「重要」「紧急」太常见，可能是用户自己加的）。
  */
 
 const LEGACY_IMPORTANT = new Set(["重要", "important"]);
@@ -342,15 +343,7 @@ function isLegacyUrgent(tag: string): boolean {
   return LEGACY_URGENT.has(tag.trim().toLowerCase());
 }
 
-export function legacyTags(task: Task): string[] {
-  return (task.tags ?? []).filter((tag) => isLegacyImportant(tag) || isLegacyUrgent(tag));
-}
-
-export function hasLegacyTags(task: Task): boolean {
-  return legacyTags(task).length > 0;
-}
-
-/** 旧标签能还原的象限，迁进插件自己的数据，用户不用重新拖一遍。 */
+/** 旧标签能还原的象限，迁进插件自己的数据，用户不用重新拖一遍。只读，不改标签。 */
 export function quadrantFromTags(task: Task): QuadrantId | null {
   const tags = task.tags ?? [];
   const important = tags.some(isLegacyImportant);

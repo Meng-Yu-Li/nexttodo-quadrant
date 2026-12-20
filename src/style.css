@@ -84,44 +84,6 @@ nt-card {
   line-height: 1.35;
 }
 
-/* 旧标签提示 */
-
-.legacy-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 2px 4px;
-}
-
-.legacy-text {
-  color: var(--nt-text);
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-
-.legacy-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.legacy-btn {
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--nt-outline-variant);
-  border-radius: var(--nt-radius-button, 12px);
-  background: none;
-  color: var(--nt-text-variant);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.legacy-btn.primary {
-  border-color: var(--nt-primary);
-  color: var(--nt-primary);
-  font-weight: 600;
-}
-
 /* 四格：一屏铺满，每格自己滚 */
 
 .board {

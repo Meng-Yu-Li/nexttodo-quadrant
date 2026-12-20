@@ -8,9 +8,7 @@ import {
   ROOT_FILTER,
   analyze,
   filterItems,
-  hasLegacyTags,
   itemsByQuadrant,
-  legacyTags,
   migrateState,
   normalizeState,
   pruneState,
@@ -36,8 +34,6 @@ let analysis: Analysis | null = null;
 /** 事项在哪一格：只在插件自己的数据里，不写 NextTodo 的标签。 */
 let state: QuadState = {};
 let stateReady = false;
-let legacyAnswered = false;
-let showLegacyNotice = false;
 let folderFilter = ALL_FILTER;
 let syncOn = true;
 let booting = true;
@@ -54,7 +50,6 @@ const STORE_CONFIG = "qd.config";
 const STORE_STATE = "qd.state";
 const STORE_BADGES = "qd.badges";
 const STORE_MARKS = "qd.marks";
-const STORE_LEGACY = "qd.legacy";
 
 /* ───────────────────────── 读数据、算四象限 ───────────────────────── */
 
@@ -77,7 +72,7 @@ async function loadData(initial = false) {
     const next = await nt.data();
     const tasks = next.tasks ?? [];
     if (!stateReady) {
-      // 第一次跑 1.1.0：把旧版写在标签里的象限搬进来，之后再不会碰标签。
+      // 第一次跑 1.1.x：只读地看一眼旧版写过的「重要 / 紧急」标签，把能还原的象限搬进来；标签本身不动。
       state = pruneState(migrateState(tasks), tasks);
       stateReady = true;
       await saveState();
@@ -92,7 +87,6 @@ async function loadData(initial = false) {
     const dueTexts = await Promise.all(base.active.map((item) => dueLabelFor(item.task, item.dueDate)));
     const active = base.active.map((item, index) => ({ ...item, dueText: dueTexts[index] ?? "" }));
     analysis = { ...base, active };
-    showLegacyNotice = !legacyAnswered && active.some((item) => hasLegacyTags(item.task));
     if (folderFilter !== ALL_FILTER && !analysis.folderOptions.some((option) => option.id === folderFilter)) {
       folderFilter = ALL_FILTER;
     }
@@ -115,12 +109,6 @@ async function loadConfig() {
     if (cfg && typeof cfg === "object" && !Array.isArray(cfg) && typeof cfg.sync === "boolean") syncOn = cfg.sync;
   } catch {
     syncOn = true;
-  }
-  try {
-    const legacy = await nt.storage.get(STORE_LEGACY);
-    legacyAnswered = legacy === true;
-  } catch {
-    legacyAnswered = false;
   }
 }
 
@@ -316,24 +304,6 @@ function renderBar(): string {
   </nt-card>`;
 }
 
-function renderLegacyNotice(): string {
-  if (!showLegacyNotice) return "";
-  return `<nt-card class="legacy">
-    <div class="legacy-body">
-      <span class="legacy-text">${esc(
-        t(
-          "旧版把象限写成了事项上的「重要」「紧急」标签，象限已经收进插件里了，要删掉这两个标签吗？",
-          "Older versions wrote quadrants as “Important” / “Urgent” tags. They're in the plugin now — remove those tags?",
-        ),
-      )}</span>
-      <div class="legacy-actions">
-        <button class="legacy-btn" type="button" data-legacy="keep">${esc(t("留着", "Keep"))}</button>
-        <button class="legacy-btn primary" type="button" data-legacy="clean">${esc(t("删掉标签", "Remove tags"))}</button>
-      </div>
-    </div>
-  </nt-card>`;
-}
-
 function renderTask(item: TaskInfo): string {
   const task = item.task;
   const id = esc(task.id);
@@ -403,11 +373,10 @@ function render() {
   const visible = filterItems(analysis.active, folderFilter);
   app.innerHTML = `<div class="page">
     ${renderBar()}
-    ${renderLegacyNotice()}
     <div class="board">${QUADRANTS.map((meta) => renderQuadrant(meta, visible)).join("")}</div>
     <div class="foot"><span>${esc(
       t("长按事项拖到别的格子，也可以点 ＋ 新增", "Long-press a task to drag it, or tap ＋ to add"),
-    )}</span><span class="mono">QUADRANT v1.2.0</span></div>
+    )}</span><span class="mono">QUADRANT v1.3.0</span></div>
   </div>`;
 
   bindControls();
@@ -512,33 +481,6 @@ async function completeTask(taskId: string) {
   } finally {
     busy = false;
   }
-}
-
-async function answerLegacy(clean: boolean) {
-  if (clean && analysis) {
-    const ops: PluginOp[] = [];
-    for (const item of analysis.active) {
-      const tags = legacyTags(item.task);
-      if (tags.length) ops.push({ op: "task.update", id: String(item.task.id), untag: tags } as PluginOp);
-    }
-    if (ops.length) {
-      try {
-        await nt.apply(ops);
-        await loadData(false);
-        await toast(t(`已删掉 ${ops.length} 个事项上的旧标签`, `Removed old tags on ${ops.length} tasks`));
-      } catch (err) {
-        await toast(err instanceof Error ? err.message : String(err));
-      }
-    }
-  }
-  legacyAnswered = true;
-  showLegacyNotice = false;
-  try {
-    await nt.storage.set(STORE_LEGACY, true);
-  } catch {
-    /* best-effort */
-  }
-  render();
 }
 
 /* ───────────────────────── 长按拖动 ───────────────────────── */
@@ -727,11 +669,6 @@ function bindAppEvents() {
     const doneEl = target.closest<HTMLElement>("[data-done]");
     if (doneEl?.dataset.done) {
       void completeTask(doneEl.dataset.done);
-      return;
-    }
-    const legacyEl = target.closest<HTMLElement>("[data-legacy]");
-    if (legacyEl?.dataset.legacy) {
-      void answerLegacy(legacyEl.dataset.legacy === "clean");
       return;
     }
     const openEl = target.closest<HTMLElement>("[data-open]");

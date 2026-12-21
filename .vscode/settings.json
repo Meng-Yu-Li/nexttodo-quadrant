@@ -1,3 +1,0 @@
-{
-  "json.schemas": [{ "fileMatch": ["plugin.json"], "url": "./node_modules/@nexttodo/plugin/plugin.schema.json" }]
-}

@@ -17,9 +17,11 @@ import { STORE_SKIP, STORE_STATE, requestSync, trackedStorageSet, writeQuadrant 
 const app = document.querySelector<HTMLElement>("#app")!;
 const args = (nt.context.args && typeof nt.context.args === "object" && !Array.isArray(nt.context.args)
   ? nt.context.args
-  : {}) as { task?: unknown; title?: unknown };
+  : {}) as { task?: unknown; title?: unknown; flash?: unknown };
 const taskId = typeof args.task === "string" || typeof args.task === "number" ? String(args.task) : "";
 let title = typeof args.title === "string" ? args.title : "";
+/** 上一个框刚选完的提示：以半透明、可点穿的浮层显示在本框上方，不挡下面的选项。 */
+const flash = typeof args.flash === "string" ? args.flash : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
 let currentData: Data | null = null;
@@ -85,6 +87,7 @@ function render() {
   }
   const current = (taskId in state ? state[taskId] : null) ?? null;
   app.innerHTML = `<div class="dlg">
+    ${flash ? `<div class="dlg-flash" role="status">${esc(flash)}</div>` : ""}
     <div class="dlg-task">${esc(title || t("未命名事项", "Untitled"))}</div>
     <p class="dlg-sub">${esc(t("点一格，马上归位；拿不准就暂不归类，之后在详情里还能选。", "Tap one to file it now; or leave it unsorted and choose later in its details."))}</p>
     ${gridHtml(current, lang)}
@@ -104,8 +107,10 @@ async function choose(quadrant: QuadrantId) {
     await requestSync();
     const meta = QUADRANT_BY_ID[quadrant];
     const name = lang === "zh" ? meta.zh : meta.en;
-    await toast(lang === "zh" ? `已放进「${name}」` : `Filed under “${name}”`);
-    await nt.ui.close({ quadrant });
+    const message = lang === "zh" ? `已放进「${name}」` : `Filed under “${name}”`;
+    // 把提示交给监听面板：还有下一个框时作为半透明、可点穿的浮层显示在下一个框里；
+    // 没有下一个框时再退回普通 toast，保证既有提示又不遮挡选项。
+    await nt.ui.close({ quadrant, message });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await toast(

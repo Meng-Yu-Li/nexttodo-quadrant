@@ -394,7 +394,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.8.6</span></div>
+    )}</span><span class="mono">QUADRANT v1.8.8</span></div>
   </div>`;
 
   bindControls();

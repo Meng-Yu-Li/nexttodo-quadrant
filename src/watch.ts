@@ -79,7 +79,7 @@ function dialogTitle(task: DataTask): string {
   return t(`把「${clipped}」放进哪一格？`, `Which quadrant for “${clipped}”?`);
 }
 
-async function askQuadrant(task: DataTask): Promise<void> {
+async function askQuadrant(task: DataTask, flash: string | null): Promise<string | null> {
   const id = String(task.id);
   try {
     await markPrompted(id);
@@ -87,12 +87,18 @@ async function askQuadrant(task: DataTask): Promise<void> {
     /* 记录写不进去也照样问，最多下次再问一次 */
   }
   try {
-    await nt.ui.dialog("assign", {
+    const result = await nt.ui.dialog("assign", {
       title: dialogTitle(task),
-      args: { task: id, title: task.title },
+      args: { task: id, title: task.title, ...(flash ? { flash } : {}) },
     });
+    // 对话框选完某格后带回「已放进…」的提示，交给下一个框显示。
+    if (result && typeof result === "object" && !Array.isArray(result) && typeof (result as { message?: unknown }).message === "string") {
+      return (result as { message: string }).message;
+    }
+    return null;
   } catch {
     /* 对话框不可用（老版本或不支持对话框的设备）：不打扰，用户还能在详情/菜单里选 */
+    return null;
   }
 }
 
@@ -100,10 +106,19 @@ async function drain(): Promise<void> {
   if (busy) return;
   busy = true;
   try {
+    let flash: string | null = null;
     while (queue.length) {
       const task = queue.shift();
       // 排队期间可能已经被分格、被问过，或用户点了「跳过」；问之前再确认一次。
-      if (task && (await stillNeedsAsking(task))) await askQuadrant(task);
+      if (task && (await stillNeedsAsking(task))) flash = await askQuadrant(task, flash);
+    }
+    if (flash) {
+      // 没有下一个框了，把最后一条提示用普通 toast 显示。
+      try {
+        await nt.ui.toast(flash);
+      } catch {
+        /* toast is optional */
+      }
     }
   } finally {
     busy = false;

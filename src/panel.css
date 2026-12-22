@@ -246,7 +246,44 @@ button {
 /* 新建事项后弹出的选格对话框 */
 
 .dlg {
+  position: relative;
   padding: 10px 16px 14px;
+}
+
+/* 上一个框选完后的提示：半透明 + pointer-events:none，点击会穿透到下面的选项。 */
+.dlg-flash {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 66px;
+  z-index: 5;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--nt-text) 62%, transparent);
+  box-shadow: var(--nt-card-edge);
+  color: var(--nt-surface);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  animation: dlg-flash 2.2s ease forwards;
+}
+
+@keyframes dlg-flash {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  12% {
+    opacity: 0.9;
+    transform: none;
+  }
+  75% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 .dlg-task {

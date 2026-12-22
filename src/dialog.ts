@@ -48,6 +48,15 @@ async function load() {
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
     currentTask = task ?? null;
     if (task) title = task.title;
+    // 事项在弹窗打开前已被删除、完成或放弃：直接关掉，不弹“已经不在”的框。
+    if (!task || task.status === "done" || task.status === "dropped") {
+      try {
+        await nt.ui.close(null);
+      } catch {
+        /* 对话框已关也没关系 */
+      }
+      return;
+    }
     loadError = null;
   } catch (err) {
     loadError = err instanceof Error ? err.message : String(err);
@@ -112,10 +121,10 @@ async function skipRecent() {
   if (busy) return;
   busy = true;
   try {
-    // 记下这次「跳过」的时刻：监听面板据此让这之前 1 分钟内新建的待归类事项不再弹窗，
-    // 它们本来就没有格子记录，也就是统一按「暂不归类」处理。
+    // 记下这次「跳过」的时刻：监听面板据此让此刻之前创建、仍在待归类的事项都不再弹窗，
+    // 它们本来就没有格子记录，也就是统一按「暂不归类」处理；此刻之后新建的照常询问。
     await trackedStorageSet(STORE_SKIP, Date.now());
-    await toast(t("最近 1 分钟的待归类事项已跳过", "Unsorted tasks from the last minute skipped"));
+    await toast(t("当前待归类事项已全部跳过", "All unsorted tasks so far skipped"));
     await nt.ui.close({ skipped: true });
   } catch (err) {
     busy = false;

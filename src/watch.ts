@@ -35,11 +35,11 @@ function skipAtMs(raw: unknown): number {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
 }
 
-/** 点过「跳过」后，创建时间在点击前 1 分钟内的待归类事项都不再弹窗。 */
+/** 点过「跳过」后，在点击时刻之前创建、仍待归类的事项都不再弹窗（全部按「暂不归类」）。 */
 function inSkipWindow(task: DataTask, skipAt: number): boolean {
   if (!skipAt) return false;
   const at = createdAtMs(task);
-  return at > 0 && at >= skipAt - 60_000 && at <= skipAt;
+  return at === 0 || at <= skipAt;
 }
 
 const zh = () => nt.context.language !== "en";
@@ -112,15 +112,19 @@ async function drain(): Promise<void> {
 
 async function stillNeedsAsking(task: DataTask): Promise<boolean> {
   try {
-    const [rawState, rawPrompted, rawSkip] = await Promise.all([
+    const [rawState, rawPrompted, rawSkip, data] = await Promise.all([
       nt.storage.get(STORE_STATE),
       nt.storage.get(STORE_PROMPTED),
       nt.storage.get(STORE_SKIP),
+      nt.data(),
     ]);
     const id = String(task.id);
     if (id in normalizeState(rawState)) return false; // 已经有格子
     if (id in normalizePrompted(rawPrompted)) return false; // 已经问过
     if (inSkipWindow(task, skipAtMs(rawSkip))) return false; // 被「跳过」覆盖
+    // 排队期间事项可能已经被删除、已完成或已放弃：不再弹窗。
+    const fresh = (data.tasks ?? []).find((item) => String(item.id) === id);
+    if (!fresh || fresh.status === "done" || fresh.status === "dropped") return false;
     return true;
   } catch {
     return false;

@@ -1,0 +1,546 @@
+/* 颜色、圆角、字体和间距都走 NextTodo 的主题变量；页面自身不铺底色。 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  color: var(--nt-text);
+  font-family: var(--nt-font);
+  font-size: var(--nt-font-size);
+  line-height: var(--nt-line-height);
+  background: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font-family: inherit;
+}
+
+nt-card {
+  display: block;
+  margin: 0;
+  min-width: 0;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 980px;
+  height: 100dvh;
+  margin: 0 auto;
+  padding: 6px max(var(--nt-card-margin), 12px) 6px;
+}
+
+.loading {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--nt-text-variant);
+  font-size: 14px;
+}
+
+.center {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 12px;
+}
+
+/* 顶部一条：文件夹 + 标记开关 */
+
+.bar {
+  flex: none;
+}
+
+.bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.bar-row nt-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bar-label {
+  flex: none;
+  color: var(--nt-text-variant);
+  font-size: 12.5px;
+}
+
+.bar-row nt-switch {
+  flex: none;
+}
+
+.bar-note {
+  display: block;
+  color: var(--nt-text-variant);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* 待归类：还没选过格子的事项，浮在四格上面，内容多时自己滚 */
+
+.triage {
+  flex: 0 1 auto;
+  max-height: 36%;
+  min-height: 0;
+  display: flex;
+  border-radius: var(--nt-radius);
+}
+
+.triage > nt-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+
+.triage-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.triage .q-cap {
+  border-radius: var(--nt-radius) var(--nt-radius) 0 0;
+}
+
+.triage .q-dot {
+  background: var(--nt-outline);
+  box-shadow: inset 0 0 0 1.5px var(--nt-surface);
+}
+
+.triage-hint {
+  flex: none;
+  padding: 3px 10px 7px;
+  color: var(--nt-text-variant);
+  font-size: 10.5px;
+  line-height: 1.35;
+  opacity: 0.9;
+}
+
+/* 四格：一屏铺满，每格自己滚 */
+
+.board {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.quad {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--nt-radius);
+}
+
+.quad > nt-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+
+.qc {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.q-cap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 2px 0 8px;
+  border-radius: var(--nt-radius-small, 8px) var(--nt-radius-small, 8px) 0 0;
+  background: var(--nt-group);
+}
+
+.q-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--nt-outline);
+}
+
+.q-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nt-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--nt-surface-container);
+  color: var(--nt-text-variant);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.q-add {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  color: var(--nt-text-variant);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.q-add:active {
+  background: var(--nt-press);
+}
+
+/* 每格的颜色：朱砂、靛青、琥珀、灰 */
+
+.quad[data-q="q1"] .q-cap {
+  background: var(--nt-group);
+  background: color-mix(in srgb, var(--nt-error) 13%, var(--nt-group));
+}
+
+.quad[data-q="q1"] .q-dot {
+  background: var(--nt-error);
+}
+
+.quad[data-q="q2"] .q-cap {
+  background: var(--nt-group);
+  background: color-mix(in srgb, var(--nt-primary) 13%, var(--nt-group));
+}
+
+.quad[data-q="q2"] .q-dot {
+  background: var(--nt-primary);
+}
+
+.quad[data-q="q3"] .q-cap {
+  background: var(--nt-group);
+  background: color-mix(in srgb, var(--nt-warn) 18%, var(--nt-group));
+}
+
+.quad[data-q="q3"] .q-dot {
+  background: var(--nt-warn);
+}
+
+.quad[data-q="q4"] .q-dot {
+  background: var(--nt-outline);
+}
+
+/* 拖到哪一格，哪一格亮边 */
+
+.quad.drop-target {
+  box-shadow: inset 0 0 0 2px var(--nt-primary);
+}
+
+.q-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 2px 4px 6px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.q-empty {
+  padding: 8px 0;
+  color: var(--nt-text-variant);
+  font-size: 11.5px;
+  line-height: 1.35;
+  opacity: 0.9;
+}
+
+/* 一条事项 */
+
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  min-height: 44px;
+  border-top: 1px solid var(--nt-outline-variant);
+  touch-action: pan-y;
+}
+
+.task:first-child {
+  border-top: 0;
+}
+
+.task.is-dragging {
+  opacity: 0.35;
+}
+
+.task-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.task-check-box {
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid var(--nt-outline);
+  border-radius: 50%;
+}
+
+.task-check:active .task-check-box {
+  background: var(--nt-press);
+}
+
+.task-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-height: 44px;
+  padding: 9px 2px 9px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-main:active {
+  background: var(--nt-press);
+}
+
+.task-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--nt-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.28;
+  word-break: break-word;
+}
+
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  color: var(--nt-text-variant);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.meta-due,
+.meta-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.meta-due.overdue {
+  color: var(--nt-error);
+  font-weight: 500;
+}
+
+.meta-shared {
+  color: var(--nt-primary);
+  font-weight: 500;
+}
+
+/* 格子里加一条 */
+
+.add-row {
+  flex: none;
+  padding: 6px 6px 8px;
+  border-bottom: 1px solid var(--nt-outline-variant);
+}
+
+.add-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--nt-outline-variant);
+  border-radius: var(--nt-radius-small, 8px);
+  background: var(--nt-surface-container);
+  color: var(--nt-text);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.add-input::placeholder {
+  color: var(--nt-outline);
+}
+
+/* 拖动时跟着手指走的那一块 */
+
+.drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--nt-outline-variant);
+  border-radius: var(--nt-radius-small, 8px);
+  background: var(--nt-surface-container);
+  box-shadow: var(--nt-card-edge);
+  color: var(--nt-text);
+  pointer-events: none;
+  opacity: 0.98;
+  transition: opacity 0.16s;
+}
+
+.drag-ghost .task-check,
+.drag-ghost .task-meta {
+  display: none;
+}
+
+.drag-ghost .task-main {
+  padding: 6px 0;
+  min-height: 0;
+}
+
+.drag-ghost .task-title {
+  -webkit-line-clamp: 1;
+  font-size: 12.5px;
+}
+
+.drag-ghost.drop-out {
+  opacity: 0;
+}
+
+html.qd-dragging,
+html.qd-dragging body {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* 页脚一行 */
+
+.foot {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--nt-text-variant);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.foot .mono {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  opacity: 0.8;
+}
+
+/* 宽屏：格子更松，字大一点 */
+
+@media (min-width: 700px) {
+  .page {
+    gap: 10px;
+    padding-bottom: 14px;
+  }
+
+  .board {
+    gap: 10px;
+  }
+
+  .q-cap {
+    min-height: 46px;
+    padding-left: 12px;
+  }
+
+  .q-name {
+    font-size: 14.5px;
+  }
+
+  .q-count {
+    font-size: 12px;
+  }
+
+  .q-list {
+    padding: 0 8px 6px 12px;
+  }
+
+  .task-title {
+    font-size: 14px;
+  }
+
+  .task-meta {
+    font-size: 11.5px;
+    gap: 5px;
+  }
+
+  .task-check {
+    width: 40px;
+  }
+
+  .q-empty {
+    font-size: 12.5px;
+  }
+
+  .bar-note {
+    font-size: 12px;
+  }
+
+  .triage-hint {
+    font-size: 11.5px;
+  }
+
+  .foot {
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 360px) {
+  .page {
+    padding-inline: 8px;
+  }
+
+  .q-name {
+    font-size: 11.5px;
+  }
+
+  .task-title {
+    font-size: 12px;
+  }
+}

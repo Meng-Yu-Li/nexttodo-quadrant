@@ -1,0 +1,149 @@
+/* 新建事项后由「接下来」顶部的监听面板弹出：四格点一下，马上就归位。
+ * 也可以点「暂不归类」关掉，之后在事项详情或 ⋯ 菜单里再选。 */
+import "./panel.css";
+import type { Data } from "@nexttodo/plugin";
+import { gridHtml } from "./picker";
+import {
+  QUADRANT_BY_ID,
+  normalizeState,
+  taskMarkerHit,
+  taskWritable,
+  type DataTask,
+  type Lang,
+  type QuadState,
+  type QuadrantId,
+} from "./model";
+import { STORE_STATE, assignQuadrant, requestSync, trackedStorageSet, writeQuadrant } from "./sync";
+
+const app = document.querySelector<HTMLElement>("#app")!;
+const args = (nt.context.args && typeof nt.context.args === "object" && !Array.isArray(nt.context.args)
+  ? nt.context.args
+  : {}) as { task?: unknown; title?: unknown };
+const taskId = typeof args.task === "string" || typeof args.task === "number" ? String(args.task) : "";
+let title = typeof args.title === "string" ? args.title : "";
+let lang: Lang = nt.context.language === "en" ? "en" : "zh";
+let state: QuadState = {};
+let currentData: Data | null = null;
+let currentTask: DataTask | null = null;
+let loaded = false;
+let busy = false;
+let loadError: string | null = null;
+
+const t = (zhText: string, enText: string) => (lang === "zh" ? zhText : enText);
+const esc = (value: unknown) =>
+  String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+
+async function toast(message: string) {
+  try {
+    await nt.ui.toast(message);
+  } catch {
+    /* toast is optional */
+  }
+}
+
+async function load() {
+  try {
+    const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
+    currentData = data;
+    state = normalizeState(raw);
+    const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
+    currentTask = task ?? null;
+    if (task) title = task.title;
+    // 打开对话框前已经有人给它选过格子（比如标签指令刚认过），就不再问。
+    if (task && taskWritable(data, task) && !(taskId in state)) {
+      const hit = taskMarkerHit(task);
+      if (hit) {
+        state = { ...state, [taskId]: hit.quadrant };
+        try {
+          await trackedStorageSet(STORE_STATE, state);
+        } catch {
+          /* 先按本地显示，对账再补 */
+        }
+      }
+    }
+    loadError = null;
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : String(err);
+  }
+  loaded = true;
+  render();
+}
+
+function closeButton(): string {
+  return `<div class="dlg-foot"><button class="dlg-skip" type="button" id="skip">${esc(t("关闭", "Close"))}</button></div>`;
+}
+
+function render() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  if (!loaded) {
+    app.innerHTML = "";
+    return;
+  }
+  if (loadError) {
+    app.innerHTML = `<div class="dlg"><div class="panel-empty">${esc(loadError)}${closeButton()}</div></div>`;
+    return;
+  }
+  if (!currentTask || !taskId) {
+    app.innerHTML = `<div class="dlg"><div class="panel-empty">${esc(t("这个事项已经不在了，可能已被删除。", "This task has gone; it may have been deleted."))}${closeButton()}</div></div>`;
+    return;
+  }
+  const current = (taskId in state ? state[taskId] : null) ?? null;
+  app.innerHTML = `<div class="dlg">
+    <div class="dlg-task">${esc(title || t("未命名事项", "Untitled"))}</div>
+    <p class="dlg-sub">${esc(t("点一格，马上归位；拿不准就暂不归类，之后在详情里还能选。", "Tap one to file it now; or leave it unsorted and choose later in its details."))}</p>
+    ${gridHtml(current, lang)}
+    <div class="dlg-foot"><button class="dlg-skip" type="button" id="skip">${esc(t("暂不归类", "Leave unsorted"))}</button></div>
+  </div>`;
+}
+
+async function choose(quadrant: QuadrantId) {
+  if (busy || !taskId) return;
+  busy = true;
+  try {
+    if (currentTask && currentData) {
+      if (!taskWritable(currentData, currentTask)) {
+        throw new Error(t("这个事项在只读共享的文件夹里，改不了。", "This task is in a read-only shared folder."));
+      }
+      await assignQuadrant(currentTask, quadrant, currentData);
+    } else {
+      await writeQuadrant(taskId, quadrant);
+    }
+    state = { ...state, [taskId]: quadrant };
+    await requestSync();
+    const meta = QUADRANT_BY_ID[quadrant];
+    const name = lang === "zh" ? meta.zh : meta.en;
+    await toast(lang === "zh" ? `已放进「${name}」` : `Filed under “${name}”`);
+    await nt.ui.close({ quadrant });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await toast(
+      message === "write budget"
+        ? t("写入太频繁，请稍后再试", "Too many writes; try again in a moment")
+        : message,
+    );
+    busy = false;
+  }
+}
+
+app.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  if (target.closest("#skip")) {
+    void nt.ui.close(null);
+    return;
+  }
+  const button = target.closest<HTMLElement>("[data-q]");
+  const quadrant = button?.dataset.q;
+  if (quadrant === "q1" || quadrant === "q2" || quadrant === "q3" || quadrant === "q4") {
+    void choose(quadrant);
+  }
+});
+
+nt.on("context", () => {
+  const nextLang: Lang = nt.context.language === "en" ? "en" : "zh";
+  if (nextLang !== lang) {
+    lang = nextLang;
+    render();
+  }
+});
+
+void load();

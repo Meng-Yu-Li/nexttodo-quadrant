@@ -4,14 +4,14 @@
     "en": "Quadrant"
   },
   "description": {
-    "zh": "把事项分成四格，长按拖动换格，写回象限星标与日历标记",
-    "en": "Four quadrants to drop tasks into, with badges and calendar marks"
+    "zh": "四象限分格待办：新建后弹窗选格、标签指令入格、拖拽换格，标题小标签与日历标记",
+    "en": "Eisenhower quadrants: pick a quadrant after adding, marker tags, drag-and-drop, badges and calendar marks"
   },
   "author": {
     "name": "Meng-Yu-Li"
   },
-  "version": "1.4.0",
-  "api": "1.3",
+  "version": "1.7.1",
+  "api": "1.5",
   "categories": [
     "view",
     "tool"
@@ -46,6 +46,40 @@
       },
       "icon": "icon.svg",
       "file": "index.html"
+    }
+  ],
+  "panels": [
+    {
+      "id": "quadrant",
+      "at": "detail",
+      "file": "detail.html"
+    },
+    {
+      "id": "watch-next",
+      "at": "next",
+      "file": "watch.html"
+    },
+    {
+      "id": "watch-folder",
+      "at": "folder",
+      "file": "watch.html"
+    }
+  ],
+  "menus": [
+    {
+      "id": "set-quadrant",
+      "on": "task",
+      "title": {
+        "zh": "四象限…",
+        "en": "Quadrant…"
+      },
+      "file": "menu.html"
+    }
+  ],
+  "dialogs": [
+    {
+      "id": "assign",
+      "file": "dialog.html"
     }
   ],
   "background": "background.html"

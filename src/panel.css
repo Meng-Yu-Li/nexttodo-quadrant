@@ -1,0 +1,287 @@
+/* 详情面板与事项菜单对话框：只用 NextTodo 的主题变量。 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  color: var(--nt-text);
+  font-family: var(--nt-font);
+  font-size: var(--nt-font-size);
+  line-height: var(--nt-line-height);
+  background: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+}
+
+.panel {
+  padding: 6px var(--nt-card-margin, 12px) 8px;
+}
+
+.panel nt-card {
+  display: block;
+  min-width: 0;
+}
+
+.pick {
+  padding: 10px 10px 12px;
+}
+
+.pick-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.pick-title {
+  color: var(--nt-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pick-now {
+  flex: none;
+  color: var(--nt-text-variant);
+  font-size: 11.5px;
+}
+
+.pick-sub {
+  margin: 0 0 8px;
+  color: var(--nt-text-variant);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.qgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.qopt {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 9px;
+  border: 1px solid var(--nt-outline-variant);
+  border-radius: var(--nt-radius-small, 8px);
+  background: var(--nt-surface);
+  color: var(--nt-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.qopt:active {
+  background: var(--nt-press);
+}
+
+.qopt .qdot,
+.qrow .qdot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--nt-outline);
+}
+
+.qopt[data-q="q1"] .qdot,
+.qrow[data-q="q1"] .qdot {
+  background: var(--nt-error);
+}
+
+.qopt[data-q="q2"] .qdot,
+.qrow[data-q="q2"] .qdot {
+  background: var(--nt-primary);
+}
+
+.qopt[data-q="q3"] .qdot,
+.qrow[data-q="q3"] .qdot {
+  background: var(--nt-warn);
+}
+
+.qopt .qtext {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.qopt .qname {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+.qopt .qhint {
+  color: var(--nt-text-variant);
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+.qopt.on[data-q="q1"],
+.qrow.on[data-q="q1"] {
+  border-color: var(--nt-error);
+  background: var(--nt-surface);
+  background: color-mix(in srgb, var(--nt-error) 12%, var(--nt-surface));
+}
+
+.qopt.on[data-q="q2"],
+.qrow.on[data-q="q2"] {
+  border-color: var(--nt-primary);
+  background: var(--nt-surface);
+  background: color-mix(in srgb, var(--nt-primary) 12%, var(--nt-surface));
+}
+
+.qopt.on[data-q="q3"],
+.qrow.on[data-q="q3"] {
+  border-color: var(--nt-warn);
+  background: var(--nt-surface);
+  background: color-mix(in srgb, var(--nt-warn) 15%, var(--nt-surface));
+}
+
+.qopt.on[data-q="q4"],
+.qrow.on[data-q="q4"] {
+  border-color: var(--nt-outline);
+  background: var(--nt-surface);
+  background: color-mix(in srgb, var(--nt-outline) 12%, var(--nt-surface));
+}
+
+.qopt.on .qname {
+  font-weight: 700;
+}
+
+/* 菜单对话框里竖着排 */
+
+.menu {
+  padding: 4px 0 6px;
+}
+
+.qlist-menu {
+  display: flex;
+  flex-direction: column;
+}
+
+.qrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.qrow:active {
+  background: var(--nt-press);
+}
+
+.qrow.on[data-q="q1"],
+.qrow.on[data-q="q2"],
+.qrow.on[data-q="q3"],
+.qrow.on[data-q="q4"] {
+  background: none;
+  background: color-mix(in srgb, var(--nt-primary) 9%, transparent);
+}
+
+.qrow .qdot {
+  margin-top: 0;
+}
+
+.qrow .qtext {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.qrow .qname {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.qrow.on .qname {
+  font-weight: 700;
+}
+
+.qrow .qhint {
+  color: var(--nt-text-variant);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.qrow .qcheck {
+  flex: none;
+  color: var(--nt-primary);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 12px;
+  color: var(--nt-text-variant);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* 新建事项后弹出的选格对话框 */
+
+.dlg {
+  padding: 10px 16px 14px;
+}
+
+.dlg-task {
+  margin-bottom: 4px;
+  color: var(--nt-text);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.dlg-sub {
+  margin: 0 0 10px;
+  color: var(--nt-text-variant);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.dlg-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.dlg-skip {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--nt-outline-variant);
+  border-radius: var(--nt-radius-small, 8px);
+  background: none;
+  color: var(--nt-text-variant);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dlg-skip:active {
+  background: var(--nt-press);
+}

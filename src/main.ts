@@ -50,6 +50,7 @@ let syncOn = true;
 let booting = true;
 let loadError: string | null = null;
 let adding: QuadrantId | null = null;
+let triageCollapsed = false;
 let creating = false;
 let busy = false;
 let stateDirty = false;
@@ -341,20 +342,28 @@ function renderQuadrant(meta: QuadrantMeta, items: TaskInfo[]): string {
   </section>`;
 }
 
-/** 待归类：还没选过格子的事项。拖到任一格就能归位，点开事项也能在详情面板里选。 */
+/** 待归类：还没选过格子的事项。拖到任一格就能归位，点开事项也能在详情面板里选；可点箭头收起。 */
 function renderTriage(items: TaskInfo[]): string {
   const rows = items.map(renderTask).join("");
   const name = t("待归类", "Unsorted");
-  return `<section class="triage">
+  const collapsed = triageCollapsed;
+  return `<section class="triage${collapsed ? " collapsed" : ""}">
     <nt-card>
       <div class="triage-body">
         <div class="q-cap">
           <span class="q-dot" aria-hidden="true"></span>
           <span class="q-name">${esc(name)}</span>
           <span class="q-count">${items.length}</span>
+          <button class="triage-toggle" type="button" data-toggle-triage aria-expanded="${collapsed ? "false" : "true"}" aria-label="${esc(
+            collapsed ? t("展开待归类", "Expand unsorted") : t("收起待归类", "Collapse unsorted"),
+          )}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
-        <div class="q-list">${rows}</div>
-        <div class="triage-hint">${esc(t("拖到下面任一格，或点开事项在详情里选", "Drag into a quadrant below, or open a task and pick one"))}</div>
+        ${
+          collapsed
+            ? ""
+            : `<div class="q-list">${rows}</div>
+        <div class="triage-hint">${esc(t("拖到下面任一格，或点开事项在详情里选", "Drag into a quadrant below, or open a task and pick one"))}</div>`
+        }
       </div>
     </nt-card>
   </section>`;
@@ -385,7 +394,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.8.4</span></div>
+    )}</span><span class="mono">QUADRANT v1.8.5</span></div>
   </div>`;
 
   bindControls();
@@ -679,6 +688,11 @@ function bindAppEvents() {
       return;
     }
     const target = event.target as HTMLElement;
+    if (target.closest("[data-toggle-triage]")) {
+      triageCollapsed = !triageCollapsed;
+      render();
+      return;
+    }
     const addEl = target.closest<HTMLElement>("[data-add]");
     if (addEl?.dataset.add) {
       const q = addEl.dataset.add as QuadrantId;

@@ -143,6 +143,46 @@ nt-card {
   box-shadow: inset 0 0 0 1.5px var(--nt-surface);
 }
 
+.triage-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--nt-text-variant);
+  cursor: pointer;
+}
+
+.triage-toggle svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.18s ease;
+}
+
+.triage-toggle:active {
+  background: var(--nt-press);
+}
+
+.triage.collapsed {
+  max-height: none;
+}
+
+.triage.collapsed .triage-body {
+  max-height: none;
+}
+
+.triage.collapsed .q-cap {
+  border-radius: var(--nt-radius);
+}
+
+/* 收起时箭头朝上，提示点一下可展开 */
+.triage.collapsed .triage-toggle svg {
+  transform: rotate(180deg);
+}
+
 .triage-hint {
   flex: none;
   padding: 3px 10px 7px;

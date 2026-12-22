@@ -4,13 +4,13 @@
     "en": "Quadrant"
   },
   "description": {
-    "zh": "四象限分格待办：新建后弹窗选格、标签指令入格、拖拽换格，标题小标签与日历标记",
-    "en": "Eisenhower quadrants: pick a quadrant after adding, marker tags, drag-and-drop, badges and calendar marks"
+    "zh": "四象限分格待办：新建后弹窗选格、拖拽换格，标题小标签与日历标记",
+    "en": "Eisenhower quadrants: pick a quadrant after adding, drag-and-drop, badges and calendar marks"
   },
   "author": {
     "name": "Meng-Yu-Li"
   },
-  "version": "1.7.1",
+  "version": "1.8.2",
   "api": "1.5",
   "categories": [
     "view",
@@ -36,6 +36,71 @@
       "zh": "按象限",
       "en": "By quadrant"
     }
+  },
+  "agent": {
+    "about": {
+      "zh": "四象限把待办分成四格：q1 重要且紧急、q2 重要不紧急、q3 不重要但紧急、q4 不重要不紧急；没选过格子的事项为「待归类」(unsorted)。agent 可以用 list 查看当前分格，用 assign 把某个事项放进一格或清回待归类。",
+      "en": "Quadrant sorts tasks into four quadrants: q1 important & urgent, q2 important not urgent, q3 not important but urgent, q4 neither; tasks never sorted are unsorted. Agents use list to see the current quadrants and assign to file a task into one or clear it back to unsorted."
+    },
+    "actions": [
+      {
+        "id": "list",
+        "description": {
+          "zh": "查看四象限当前分格：各格与待归类的事项、数量、截止日期和文件夹（只读）",
+          "en": "List the current quadrants: tasks in each quadrant and unsorted, with counts, due dates and folders (read-only)"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "quadrant": {
+              "type": "string",
+              "enum": [
+                "q1",
+                "q2",
+                "q3",
+                "q4",
+                "unsorted"
+              ],
+              "description": "只看某一格；省略则返回全部"
+            }
+          },
+          "additionalProperties": false
+        },
+        "changes": false
+      },
+      {
+        "id": "assign",
+        "description": {
+          "zh": "把事项放进某个象限（q1 重要且紧急 / q2 重要不紧急 / q3 不重要但紧急 / q4 不重要不紧急），或设成 none 清回待归类；小标签与日历标记随之更新。用户明确要求分格或换格时用。",
+          "en": "Put a task in a quadrant (q1 important & urgent, q2 important not urgent, q3 not important but urgent, q4 neither), or set none to clear it back to unsorted; badges and calendar marks follow. Use when the user asks to file or re-file a task."
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "task_id": {
+              "type": "string",
+              "description": "事项的 ID"
+            },
+            "quadrant": {
+              "type": "string",
+              "enum": [
+                "q1",
+                "q2",
+                "q3",
+                "q4",
+                "none"
+              ],
+              "description": "目标格：q1 重要且紧急，q2 重要不紧急，q3 不重要但紧急，q4 不重要不紧急；none 清回待归类"
+            }
+          },
+          "required": [
+            "task_id",
+            "quadrant"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
   },
   "pages": [
     {

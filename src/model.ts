@@ -1,4 +1,4 @@
-import type { Badge, Data, Mark, Task } from "@nexttodo/plugin";
+import type { Badge, Data, Mark } from "@nexttodo/plugin";
 
 export type BadgeColor = "primary" | "error" | "warn" | "neutral";
 
@@ -188,20 +188,6 @@ export function pruneState(state: QuadState, tasks: DataTask[]): QuadState {
   return changed ? out : state;
 }
 
-/** 升级到 1.7.0 时的一次性迁移：旧版把没记录的活跃事项当作 Q4，这里把它们明确记成 Q4，
- *  保持升级前看到的归属；之后新建的事项才从「待归类」开始。 */
-export function backfillQ4(state: QuadState, tasks: DataTask[]): QuadState {
-  let out = state;
-  for (const task of tasks) {
-    if (task.status === "done" || task.status === "dropped") continue;
-    const id = String(task.id);
-    if (id in out) continue;
-    if (out === state) out = { ...state };
-    out[id] = "q4";
-  }
-  return out;
-}
-
 function folderMap(folders: DataFolder[]): Map<string, DataFolder> {
   return new Map(folders.map((folder) => [String(folder.id), folder]));
 }
@@ -265,82 +251,6 @@ export function taskWritable(data: Data, task: DataTask): boolean {
     cur = folder?.parent_id ? String(folder.parent_id) : null;
   }
   return true;
-}
-
-/* ───────────────── 在本体添加/编辑事项时写的象限标签 ─────────────────
- * 在 NextTodo 快速添加栏、新建事项页或详情标签里写 #Q1–#Q4（或 #象限1–#象限4、
- * 或完整的象限名），后台认出后把事项放进那一格，再把用作指令的标签取下来。
- * 只认这一组明确的指令词；旧版的「重要」「紧急」不在其中，永远不会被当成指令删除。 */
-
-const MARKER_TAGS: Record<string, QuadrantId> = {
-  q1: "q1",
-  quadrant1: "q1",
-  象限1: "q1",
-  四象限1: "q1",
-  重要且紧急: "q1",
-  重要紧急: "q1",
-  紧急且重要: "q1",
-  q2: "q2",
-  quadrant2: "q2",
-  象限2: "q2",
-  四象限2: "q2",
-  重要不紧急: "q2",
-  重要但不紧急: "q2",
-  q3: "q3",
-  quadrant3: "q3",
-  象限3: "q3",
-  四象限3: "q3",
-  不重要但紧急: "q3",
-  不重要紧急: "q3",
-  紧急不重要: "q3",
-  紧急但不重要: "q3",
-  q4: "q4",
-  quadrant4: "q4",
-  象限4: "q4",
-  四象限4: "q4",
-  不重要不紧急: "q4",
-  不重要且不紧急: "q4",
-};
-
-export function markerTagQuadrant(tag: string): QuadrantId | null {
-  const key = tag.trim().replace(/^#+/, "").toLowerCase();
-  return key ? (MARKER_TAGS[key] ?? null) : null;
-}
-
-/** 不区分大小写、中英文别名，把参数里的象限写法认成 q1–q4；不是象限时返回 null。 */
-export function parseQuadrant(value: unknown): QuadrantId | null {
-  if (typeof value !== "string") return null;
-  const raw = value.trim().toLowerCase();
-  if (isQuadrantId(raw)) return raw;
-  const fromTag = markerTagQuadrant(raw);
-  if (fromTag) return fromTag;
-  if (raw === "1" || raw === "重要紧急") return "q1";
-  if (raw === "2") return "q2";
-  if (raw === "3") return "q3";
-  if (raw === "4") return "q4";
-  return null;
-}
-
-export interface MarkerHit {
-  taskId: string;
-  quadrant: QuadrantId;
-  /** 事项上用作指令的标签原样，用于从事项上取下。 */
-  tags: string[];
-}
-
-/** 一个事项上带的象限指令标签；带了好几个时取优先级最高的那一格。 */
-export function taskMarkerHit(task: DataTask): MarkerHit | null {
-  const tags = task.tags ?? [];
-  let quadrant: QuadrantId | null = null;
-  const matched: string[] = [];
-  for (const tag of tags) {
-    const q = markerTagQuadrant(tag);
-    if (!q) continue;
-    matched.push(tag);
-    if (!quadrant || QUADRANT_BY_ID[q].rank < QUADRANT_BY_ID[quadrant].rank) quadrant = q;
-  }
-  if (!quadrant) return null;
-  return { taskId: String(task.id), quadrant, tags: matched };
 }
 
 export function buildBadges(active: TaskInfo[], lang: Lang): Record<string, Badge> {
@@ -460,41 +370,4 @@ export function itemsByQuadrant(items: TaskInfo[], quadrant: QuadrantId): TaskIn
 /** 还没归格的事项。 */
 export function unsortedItems(items: TaskInfo[]): TaskInfo[] {
   return items.filter((item) => !item.quadrant);
-}
-
-/* ───────────────── 旧版（1.0.x）留下的「重要」「紧急」标签 ─────────────────
- * 1.0.x 把象限写成 NextTodo 的标签；1.1.0 起象限只存在插件里。
- * 这里只做只读迁移：第一次打开时认出旧标签、把能还原的象限搬进插件自己的数据。
- * 插件绝不修改或删除事项上的任何标签（「重要」「紧急」太常见，可能是用户自己加的）。
- */
-
-const LEGACY_IMPORTANT = new Set(["重要", "important"]);
-const LEGACY_URGENT = new Set(["紧急", "urgent"]);
-
-function isLegacyImportant(tag: string): boolean {
-  return LEGACY_IMPORTANT.has(tag.trim().toLowerCase());
-}
-
-function isLegacyUrgent(tag: string): boolean {
-  return LEGACY_URGENT.has(tag.trim().toLowerCase());
-}
-
-/** 旧标签能还原的象限，迁进插件自己的数据，用户不用重新拖一遍。只读，不改标签。 */
-export function quadrantFromTags(task: Task): QuadrantId | null {
-  const tags = task.tags ?? [];
-  const important = tags.some(isLegacyImportant);
-  const urgent = tags.some(isLegacyUrgent);
-  if (!important && !urgent) return null;
-  if (important && urgent) return "q1";
-  if (important) return "q2";
-  return "q3";
-}
-
-export function migrateState(tasks: DataTask[]): QuadState {
-  const state: QuadState = {};
-  for (const task of tasks) {
-    const quadrant = quadrantFromTags(task);
-    if (quadrant) state[String(task.id)] = quadrant;
-  }
-  return state;
 }

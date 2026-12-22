@@ -2,25 +2,17 @@ import type { Badge, Data, Mark, PluginOp } from "@nexttodo/plugin";
 import {
   addDays,
   analyze,
-  backfillQ4,
-  migrateState,
   normalizeState,
-  taskMarkerHit,
-  taskWritable,
   todayStr,
   withQuadrant,
-  type DataTask,
+  type QuadrantId,
   type QuadState,
 } from "./model";
-
-type DataTaskLike = DataTask;
 
 /* ───────────────────────── 存储键与常量 ───────────────────────── */
 
 export const STORE_CONFIG = "qd.config";
 export const STORE_STATE = "qd.state";
-/** 一次性迁移的标记：旧版把没记录的事项当作 Q4，升级时回填一次，之后不再默认。 */
-export const STORE_META = "qd.meta";
 /** 已经弹过选格框的事项（避免重复打扰）。 */
 export const STORE_PROMPTED = "qd.prompted";
 
@@ -240,82 +232,9 @@ function measure(snap: Snapshot) {
   };
 }
 
-/* ───────────────────────── 本体里写的象限标签 ───────────────────────── */
-
-interface Consumed {
-  state: QuadState;
-  changed: boolean;
-  removals: PluginOp[];
-}
-
-/** 认出用户在本体标的 #Q1–#Q4 等指令标签：只在本地还没有明确格子记录时才用它归格；
- *  已经手动选过格子的事项，以本地记录为准，遗留的旧象限标签只清理、不再把格子改回去。 */
-function consumeMarkers(data: Data, state: QuadState): Consumed {
-  let next = state;
-  let changed = false;
-  const removals: PluginOp[] = [];
-  for (const task of data.tasks ?? []) {
-    if (task.status === "done" || task.status === "dropped") continue;
-    const hit = taskMarkerHit(task);
-    if (!hit) continue;
-    // 只看不改的共享文件夹里改不了事项，指令标签留着，也不在本地偷偷归格。
-    if (!taskWritable(data, task)) continue;
-    if (!(hit.taskId in next)) {
-      next = withQuadrant(next, hit.taskId, hit.quadrant);
-      changed = true;
-    }
-    removals.push({ op: "task.update", id: hit.taskId, untag: hit.tags } as PluginOp);
-  }
-  return { state: next, changed, removals };
-}
-
-/** 给前台页面用：读出指令标签带来的归格结果与要取下的标签（不直接写库）。 */
-export function consumeMarkersForeground(data: Data, state: QuadState): Consumed {
-  return consumeMarkers(data, state);
-}
-
-/** 一个事项上残留的指令标签；没有就返回 null。 */
-export function markerCleanupOp(task: DataTaskLike): PluginOp | null {
-  const hit = taskMarkerHit(task);
-  if (!hit) return null;
-  return { op: "task.update", id: hit.taskId, untag: hit.tags } as PluginOp;
-}
-
-function backfilled(raw: unknown): boolean {
-  return Boolean(raw && typeof raw === "object" && !Array.isArray(raw) && (raw as { backfill?: unknown }).backfill === true);
-}
-
-/** 升级到 1.7.0 时跑一次：把旧版眼里默认是 Q4 的活跃事项回填成明确的 Q4。
- *  之后新建的事项不再有默认格子，从「待归类」开始，由弹窗或用户自己选。 */
-export async function ensureBackfilled(): Promise<void> {
-  if (backfilled(await nt.storage.get(STORE_META))) return;
-  const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
-  // 全新安装（还没有 qd.state）时先按旧版「重要 / 紧急」标签只读迁移一次，再回填其余为 Q4。
-  const state = raw === undefined ? migrateState(data.tasks ?? []) : normalizeState(raw);
-  const filled = backfillQ4(state, data.tasks ?? []);
-  ensureBudget();
-  if (filled !== state) await trackedStorageSet(STORE_STATE, filled);
-  await trackedStorageSet(STORE_META, { backfill: true });
-}
-
 async function reconcileSignals(): Promise<{ badges: number; marks: number }> {
-  await ensureBackfilled().catch(() => {
-    /* 迁移失败不挡对账，下次再来 */
-  });
   const raw = await readRaw();
-  let state = raw.state;
-  const consumed = consumeMarkers(raw.data, state);
-  if (consumed.changed) {
-    state = consumed.state;
-    ensureBudget();
-    await trackedStorageSet(STORE_STATE, state);
-  }
-  if (consumed.removals.length) {
-    ensureBudget();
-    await trackedApply(consumed.removals);
-  }
-
-  const snap = buildSnapshot(raw, state);
+  const snap = buildSnapshot(raw, raw.state);
   const badgeOps = badgeDiff(snap);
   const markOps = markDiff(snap);
 
@@ -541,7 +460,7 @@ export function startBackgroundSync(intervalMs = 60_000): () => void {
 /* ───────────────────────── 给页面、详情面板和 agent 共用 ───────────────────────── */
 
 /** 读最新的 qd.state、改一个事项的象限并存回；返回是否真的变了。 */
-export async function writeQuadrant(taskId: string, quadrant: QuadrantIdLike): Promise<boolean> {
+export async function writeQuadrant(taskId: string, quadrant: QuadrantId): Promise<boolean> {
   const raw = await nt.storage.get(STORE_STATE);
   const state = normalizeState(raw);
   if (state[taskId] === quadrant) return false;
@@ -549,18 +468,3 @@ export async function writeQuadrant(taskId: string, quadrant: QuadrantIdLike): P
   await trackedStorageSet(STORE_STATE, withQuadrant(state, taskId, quadrant));
   return true;
 }
-
-/** 选格：先存插件自己的格子，再把这个事项上残留的指令标签一并取下，避免旧象限标签留在本体里。 */
-export async function assignQuadrant(task: DataTask, quadrant: QuadrantIdLike, data: Data): Promise<boolean> {
-  const changed = await writeQuadrant(String(task.id), quadrant);
-  if (taskWritable(data, task)) {
-    const op = markerCleanupOp(task);
-    if (op) {
-      ensureBudget();
-      await trackedApply([op]);
-    }
-  }
-  return changed;
-}
-
-type QuadrantIdLike = "q1" | "q2" | "q3" | "q4";

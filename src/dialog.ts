@@ -6,14 +6,13 @@ import { gridHtml } from "./picker";
 import {
   QUADRANT_BY_ID,
   normalizeState,
-  taskMarkerHit,
   taskWritable,
   type DataTask,
   type Lang,
   type QuadState,
   type QuadrantId,
 } from "./model";
-import { STORE_STATE, assignQuadrant, requestSync, trackedStorageSet, writeQuadrant } from "./sync";
+import { STORE_STATE, requestSync, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const args = (nt.context.args && typeof nt.context.args === "object" && !Array.isArray(nt.context.args)
@@ -49,18 +48,6 @@ async function load() {
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
     currentTask = task ?? null;
     if (task) title = task.title;
-    // 打开对话框前已经有人给它选过格子（比如标签指令刚认过），就不再问。
-    if (task && taskWritable(data, task) && !(taskId in state)) {
-      const hit = taskMarkerHit(task);
-      if (hit) {
-        state = { ...state, [taskId]: hit.quadrant };
-        try {
-          await trackedStorageSet(STORE_STATE, state);
-        } catch {
-          /* 先按本地显示，对账再补 */
-        }
-      }
-    }
     loadError = null;
   } catch (err) {
     loadError = err instanceof Error ? err.message : String(err);
@@ -100,14 +87,10 @@ async function choose(quadrant: QuadrantId) {
   if (busy || !taskId) return;
   busy = true;
   try {
-    if (currentTask && currentData) {
-      if (!taskWritable(currentData, currentTask)) {
-        throw new Error(t("这个事项在只读共享的文件夹里，改不了。", "This task is in a read-only shared folder."));
-      }
-      await assignQuadrant(currentTask, quadrant, currentData);
-    } else {
-      await writeQuadrant(taskId, quadrant);
+    if (currentTask && currentData && !taskWritable(currentData, currentTask)) {
+      throw new Error(t("这个事项在只读共享的文件夹里，改不了。", "This task is in a read-only shared folder."));
     }
+    await writeQuadrant(taskId, quadrant);
     state = { ...state, [taskId]: quadrant };
     await requestSync();
     const meta = QUADRANT_BY_ID[quadrant];

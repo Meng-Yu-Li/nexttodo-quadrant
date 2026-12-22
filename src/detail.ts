@@ -1,31 +1,18 @@
 import "./panel.css";
-import type { Data } from "@nexttodo/plugin";
 import { currentLabel, gridHtml } from "./picker";
 import {
   normalizeState,
   quadrantOf,
-  taskMarkerHit,
-  taskWritable,
-  type DataTask,
   type Lang,
   type QuadState,
   type QuadrantId,
 } from "./model";
-import {
-  STORE_STATE,
-  assignQuadrant,
-  markerCleanupOp,
-  requestSync,
-  trackedApply,
-  trackedStorageSet,
-} from "./sync";
+import { STORE_STATE, requestSync, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const taskId = nt.context.task ? String(nt.context.task) : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
-let currentData: Data | null = null;
-let currentTask: DataTask | null = null;
 let hasTask = false;
 let busy = false;
 let loadError: string | null = null;
@@ -51,33 +38,9 @@ async function load() {
   }
   try {
     const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
-    currentData = data;
     state = normalizeState(raw);
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
-    currentTask = task ?? null;
     hasTask = Boolean(task);
-    // 前台也清一次指令标签：后台暂停或没收到事件时，旧象限标签不会一直挂着。
-    if (task && taskWritable(data, task)) {
-      if (!(taskId in state)) {
-        const hit = taskMarkerHit(task);
-        if (hit) {
-          state = { ...state, [taskId]: hit.quadrant };
-          try {
-            await trackedStorageSet(STORE_STATE, state);
-          } catch {
-            /* 存不下去先按本地显示，对账时再补 */
-          }
-        }
-      }
-      const op = markerCleanupOp(task);
-      if (op) {
-        try {
-          await trackedApply([op]);
-        } catch {
-          /* 标签清理失败留给后台重试 */
-        }
-      }
-    }
     loadError = null;
     render();
   } catch (err) {
@@ -104,7 +67,7 @@ function render() {
           <span class="pick-title">${esc(t("四象限", "Quadrant"))}</span>
           <span class="pick-now">${esc(currentLabel(current, lang))}</span>
         </div>
-        <p class="pick-sub">${esc(t("点一下，把这个事项放进哪一格；也可以直接在本体的添加栏里写 #Q1–#Q4。", "Tap a quadrant for this task, or add #Q1–#Q4 in NextTodo’s own add bar."))}</p>
+        <p class="pick-sub">${esc(t("点一下，把这个事项放进哪一格。", "Tap a quadrant for this task."))}</p>
         ${gridHtml(current, lang)}
       </div>
     </nt-card>
@@ -112,11 +75,11 @@ function render() {
 }
 
 async function choose(quadrant: QuadrantId) {
-  if (busy || !taskId || !currentTask || !currentData) return;
+  if (busy || !taskId || !hasTask) return;
   if (quadrantOf(state, taskId) === quadrant) return;
   busy = true;
   try {
-    await assignQuadrant(currentTask, quadrant, currentData);
+    await writeQuadrant(taskId, quadrant);
     state = { ...state, [taskId]: quadrant };
     render();
     await requestSync();

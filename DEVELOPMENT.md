@@ -13,9 +13,10 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/model.ts` | 纯数据层：四格常量、qd.state 规范化/清理、指令标签解析、只读判断、星标/日历标记计算、「待归类」与回填迁移、旧标签只读迁移 |
-| `src/sync.ts` | 与 NextTodo 本体对账：消费 `#Q1`–`#Q4` 指令标签、批量写 badges / marks、单飞+防抖+退避、写入预算、`ensureBackfilled` |
-| `src/background.ts` | 后台常驻：60 秒兜底对账，监听 changed / task.* / context |
+| `src/model.ts` | 纯数据层：四格常量、qd.state 规范化/清理、只读判断、星标/日历标记计算、「待归类」 |
+| `src/sync.ts` | 与 NextTodo 本体对账：批量写 badges / marks、单飞+防抖+退避、写入预算、`writeQuadrant` |
+| `src/background.ts` | 后台常驻：注册 agent 动作，60 秒兜底对账，监听 changed / task.* / context |
+| `src/actions.ts` | agent 动作（`nt.actions.handle`）：`list` 只读看当前分格，`assign` 给事项设格或清回待归类 |
 | `src/main.ts` | 四象限插件页（待归类区、四格看板、拖拽换格、页内新建、文件夹筛选、同步开关） |
 | `src/detail.ts` | 事项详情面板（`panels at: detail`）：四格点选 |
 | `src/menu.ts` | 事项菜单弹窗（`menus on: task`）：四格列表选择 |
@@ -32,20 +33,20 @@
 - `dialogs`: `assign` → `dialog.html`
 - `background`: `background.html`
 - `badges`: `filter: true`、`sort`
-- 权限：`read`、`write`（1.7.0 起去掉 `ai`、去掉 `cards` 小组件与 `agent` 动作）
+- `agent`: `about`（中英各 ≤500 字）+ `actions`：`list`（只读，`changes: false`，可带 `quadrant` 只看一格）、`assign`（`task_id` + `quadrant`：`q1`–`q4` 或 `none` 清回待归类）
+- 权限：`read`、`write`（1.7.0 起去掉 `ai`；`agent.actions` 不需要 `ai` 权限，1.8.0 加回 agent 动作）
 
 ## 数据
 
 - `qd.state`：`{ [taskId]: "q1" | "q2" | "q3" | "q4" }`；没有记录就是「待归类」（不再视为 `q4`），标题后小标签显示「待归类」（中性色，rank 5，排在四格之后），日历标记跳过，四象限页顶部单独列出。页面、详情面板、选格对话框、后台读写前都先 `nt.storage.get` 再合并写回。
 - `qd.config`：`{ sync: boolean }`，默认 `true`。只控制星标与日历标记。
-- `qd.meta`：`{ backfill: true }`。1.7.0 升级时的一次性迁移：把旧版默认算作 Q4（没有记录）的活跃事项明确写成 `q4`，之后不再有默认格子。
 - `qd.prompted`：`{ [taskId]: number }`，已经弹过选格框的事项，避免重复打扰；监听面板启动时清掉已不在的事项。
-- 指令标签（消费后 `task.update untag` 取下）：`q1`–`q4`、`quadrant1`–`quadrant4`、`象限1`–`象限4`、`四象限1`–`四象限4`、完整象限名及少量常见别名（见 `MARKER_TAGS`）。只处理未完成且当前用户可写的事项；只读共享文件夹（viewers）跳过。
-- 旧版标签 `重要` / `紧急` 仅在页面首次加载、`qd.state` 尚不存在时只读迁移，不改标签。
+- 1.8.1 起不再读取或取下任何指令标签（`#Q1`、`#重要不紧急` 等都只是普通标签）；也不再回填 Q4（不写 `qd.meta`），没记录的事项就是「待归类」。
+- 1.8.2 起也不再从旧版 `重要` / `紧急` 标签推断象限：没有 `qd.state` 时全部按「待归类」显示，不猜、不写。插件全程不读写事项的 `tags`。
 
 ## 新建后弹窗的判定（`src/watch.ts`）
 
-`task.created` 只由本机界面改动触发；AI/agent、别的设备或共享成员带来的事项不发 `task.created`，改走 `changed`（`Changed.tasks` 是事项 id 列表，带 `by: user | agent | member`），监听面板两个事件都接。本插件自己做的新建不触发。流程：等 500ms（让页内新建或后台认标签先写完 `qd.state`）→ 重读 `qd.state`、`qd.prompted` 和最新数据 → 有格子、写了指令标签、已问过、已完成/放弃的都跳过 → 记入 `qd.prompted` → `nt.ui.dialog("assign", { title, args: { task, title } })` → 对话框里点格就写 `qd.state`、清残留标签、对账、`nt.ui.close({ quadrant })`；点「暂不归类」或关掉就 `nt.ui.close(null)`。
+`task.created` 只由本机界面改动触发；AI/agent、别的设备或共享成员带来的事项不发 `task.created`，改走 `changed`（`Changed.tasks` 是事项 id 列表，带 `by: user | agent | member`），监听面板两个事件都接。本插件自己做的新建不触发。流程：等 500ms（让页内新建或 AI 分格先写完 `qd.state`）→ 重读 `qd.state`、`qd.prompted` 和最新数据 → 有格子、已问过、已完成/放弃的都跳过 → 记入 `qd.prompted` → `nt.ui.dialog("assign", { title, args: { task, title } })` → 对话框里点格就写 `qd.state`、对账、`nt.ui.close({ quadrant })`；点「暂不归类」或关掉就 `nt.ui.close(null)`。
 
 ## 写入与限流
 
@@ -57,14 +58,18 @@
 
 1. 在「接下来」的快速添加栏新建一条不带标签的事项：约半秒后弹出选格框，点一格后事项归位、标题后出现对应小标签，且不再弹出。
 2. 新建一条点「暂不归类」：事项留在「待归类」，四象限页顶部能看到，重新进入也不会再弹。
-3. 在快速添加栏输入 `测试 #Q2`：不弹选格框；事项出现在 Q2，指令标签自动消失。
+3. 在快速添加栏输入 `测试 #Q2`：弹选格框（`#Q2` 只是普通标签，不自动归格）；手动选格后标签原样保留。
 4. 打开事项详情：四象限面板显示当前格并高亮（待归类时无高亮，显示「当前：待归类」）；点 Q1 立刻切换。
 5. 事项 ⋯ 菜单 → 四象限…：弹窗点选后关闭并提示。
 6. 插件页长按从「待归类」拖进任一格 / 从一格拖到另一格 / 页内 ＋：小标签与日历标记同步更新。
-7. 升级验证：装 1.6.0 后给某事项分到 Q1，再升到 1.7.0，原来没记录的事项应为 Q4，已分的保持原格。
+7. 升级验证：从 1.8.1 升到 1.8.2，已有 `qd.state` 记录不变；全新安装时没有记录的事项全部显示为「待归类」，带 `#Q1`、「重要」「紧急」等标签也不会自动归格，不写 `qd.meta`、不回填 Q4。
+8. agent 动作：`plugin_run`（或 `nexttodo plugin-run`）调用 `list`，应返回四格与待归类的数量、事项；调用 `assign`（`task_id` + `quadrant`），事项归位、小标签与日历标记更新，返回 `ok: true` 与 `quadrant`；`quadrant: "none"` 清回待归类；找不到事项、已完成、只读共享文件夹里的应报错说明原因。没有设备在线时会报「请用户打开 NextTodo 后再试」。
 
 ## 更新记录
 
+- **1.8.2**：去掉旧版 `重要` / `紧急` 标签的只读迁移（`migrateState` / `quadrantFromTags`）——插件不再读取事项标签，首次打开没有 `qd.state` 时不再推断或写入格子，全部按「待归类」；首次加载失败时也不再用空状态覆盖已有 `qd.state`。
+- **1.8.1**：去掉 1.7.0 的 Q4 回填迁移（`backfillQ4` / `ensureBackfilled` / `qd.meta`）和 `#Q1`–`#Q4` 等指令标签识别与摘除（`MARKER_TAGS` / `taskMarkerHit` / `consumeMarkers` / `markerCleanupOp`）；没记录的事项一律是「待归类」，插件不再改动或取下事项上的任何标签；`assign` 动作与各页面只写 `qd.state` 再对账。
+- **1.8.0**：新增 agent 动作 `list`（只读看当前分格）与 `assign`（给事项设格或清回待归类），AI 可经 MCP 的 `plugin_run` / 命令行的 `plugin-run` 直接分象限；写 `qd.state`、清残留指令标签并等一次对账写完小标签与日历标记后才返回。
 - **1.7.1**：修复 AI/agent 添加的事项不触发选格弹窗——监听面板除 `task.created` 外再接 `changed`，接住 AI、别的设备和共享成员带来的未归类事项。
 - **1.7.0**：新建事项不再默认 Q4，改为「待归类」；在「接下来」/ 文件夹页新建后弹四格选择框（监听面板 + `assign` 对话框）。去掉 AI 自动选格（agent 动作、`ai` 权限）与小组件（插件卡片）。
 - **1.6.0**：小组件卡片改为只发布 1 张「接下来」列表卡（撤下原 overview 与 q1–q4 五张旧卡片）。

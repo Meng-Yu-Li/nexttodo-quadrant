@@ -8,7 +8,6 @@ import {
   analyze,
   filterItems,
   itemsByQuadrant,
-  migrateState,
   normalizeState,
   pruneState,
   todayStr,
@@ -25,10 +24,7 @@ import {
 import {
   STORE_CONFIG,
   STORE_STATE,
-  consumeMarkersForeground,
-  ensureBackfilled,
   getSyncStatus,
-  markerCleanupOp,
   onSyncStatus,
   requestSync,
   requestSyncSoon,
@@ -84,12 +80,9 @@ async function loadData(initial = false) {
     const tasks = next.tasks ?? [];
     if (!stateDirty) {
       if (!stateReady) {
-        // 第一次跑 1.1.x：只读地看一眼旧版写过的「重要 / 紧急」标签，把能还原的象限搬进来；标签本身不动。
-        state = pruneState(migrateState(tasks), tasks);
+        // 还没读到过 qd.state：先按空处理（全部「待归类」），不猜、不写；之后每次重画都从存储里读最新的。
+        state = {};
         stateReady = true;
-        await saveState().catch(() => {
-          stateDirty = true;
-        });
       } else {
         // 后台、详情面板或 agent 可能刚改过 qd.state：每次重画都从存储里读最新的，别拿旧的一份覆盖。
         const stored = normalizeState(await nt.storage.get(STORE_STATE));
@@ -104,20 +97,6 @@ async function loadData(initial = false) {
     } else {
       const pruned = pruneState(state, tasks);
       if (pruned !== state) state = pruned;
-    }
-    // 前台页面也认一次指令标签：已有明确格子的事项以本地记录为准，只清残留标签；
-    // 后台暂停或没收到事件时，不会让旧象限标签一直挂在事项上。
-    const consumed = consumeMarkersForeground(next, state);
-    if (consumed.changed) {
-      state = consumed.state;
-      await saveState().catch(() => {
-        stateDirty = true;
-      });
-    }
-    if (consumed.removals.length) {
-      await trackedApply(consumed.removals).catch(() => {
-        /* 标签清理失败留给后台重试 */
-      });
     }
     const base = analyze(next, lang, state);
     const dueTexts = await Promise.all(base.active.map((item) => dueLabelFor(item.task, item.dueDate)));
@@ -164,7 +143,7 @@ async function loadState() {
     state = normalizeState(raw);
     stateReady = true;
   } catch {
-    /* 读不到就当第一次，迁移时再建 */
+    /* 读不到就留空，等下次从存储重读；不覆盖已有记录 */
   }
 }
 
@@ -398,10 +377,10 @@ function render() {
     <div class="board">${QUADRANTS.map((meta) => renderQuadrant(meta, visible)).join("")}</div>
     <div class="foot"><span>${esc(
       t(
-        "长按拖动换格；新建后会弹窗选格，写 #Q1–#Q4 也能直接入格",
-        "Long-press to drag; new tasks ask for a quadrant, or add #Q1–#Q4",
+        "长按拖动换格；新建后会弹窗选格",
+        "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.7.1</span></div>
+    )}</span><span class="mono">QUADRANT v1.8.2</span></div>
   </div>`;
 
   bindControls();
@@ -490,11 +469,6 @@ async function moveTask(taskId: string, quadrant: QuadrantId) {
   if (busy) return;
   busy = true;
   await persistQuadrant(taskId, quadrant);
-  const item = analysis?.active.find((entry) => String(entry.task.id) === taskId);
-  if (item) {
-    const op = markerCleanupOp(item.task);
-    if (op) await trackedApply([op]).catch(() => {});
-  }
   const name = zh() ? QUADRANT_BY_ID[quadrant].zh : QUADRANT_BY_ID[quadrant].en;
   try {
     await loadData(false);
@@ -757,11 +731,6 @@ async function boot() {
   });
   onSyncStatus(() => refreshStatusNode());
   await loadConfig();
-  await loadState();
-  // 1.7.0：旧版把没记录的事项默认算作 Q4，这里一次性回填成明确的 Q4；之后新建的事项从待归类开始。
-  await ensureBackfilled().catch(() => {
-    /* 迁移留给后台重试 */
-  });
   await loadState();
   await loadData(true);
   nt.on("data", scheduleReload);

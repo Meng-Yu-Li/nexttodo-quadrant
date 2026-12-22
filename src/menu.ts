@@ -1,32 +1,19 @@
 import "./panel.css";
-import type { Data } from "@nexttodo/plugin";
 import { listHtml } from "./picker";
 import {
   QUADRANT_BY_ID,
   normalizeState,
   quadrantOf,
-  taskMarkerHit,
-  taskWritable,
-  type DataTask,
   type Lang,
   type QuadState,
   type QuadrantId,
 } from "./model";
-import {
-  STORE_STATE,
-  assignQuadrant,
-  markerCleanupOp,
-  requestSync,
-  trackedApply,
-  trackedStorageSet,
-} from "./sync";
+import { STORE_STATE, requestSync, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const taskId = nt.context.task ? String(nt.context.task) : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
-let currentData: Data | null = null;
-let currentTask: DataTask | null = null;
 let hasTask = false;
 let busy = false;
 let loadError: string | null = null;
@@ -51,32 +38,9 @@ async function load() {
   }
   try {
     const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
-    currentData = data;
     state = normalizeState(raw);
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
-    currentTask = task ?? null;
     hasTask = Boolean(task);
-    if (task && taskWritable(data, task)) {
-      if (!(taskId in state)) {
-        const hit = taskMarkerHit(task);
-        if (hit) {
-          state = { ...state, [taskId]: hit.quadrant };
-          try {
-            await trackedStorageSet(STORE_STATE, state);
-          } catch {
-            /* 先按本地显示，对账再补 */
-          }
-        }
-      }
-      const op = markerCleanupOp(task);
-      if (op) {
-        try {
-          await trackedApply([op]);
-        } catch {
-          /* 留给后台重试 */
-        }
-      }
-    }
     loadError = null;
     render();
   } catch (err) {
@@ -108,8 +72,8 @@ async function choose(quadrant: QuadrantId) {
   busy = true;
   try {
     const was = quadrantOf(state, taskId);
-    if (was !== quadrant && currentTask && currentData) {
-      await assignQuadrant(currentTask, quadrant, currentData);
+    if (was !== quadrant) {
+      await writeQuadrant(taskId, quadrant);
       state = { ...state, [taskId]: quadrant };
       await requestSync();
     }

@@ -1,11 +1,10 @@
 /* 「接下来」/ 文件夹页顶部的隐形监听面板：自己不画东西（高度 0），
  * 只在新建事项后弹一个四格选择框，让用户马上把它归格。本机界面添加走 task.created；
  * AI/agent 或别的设备、共享成员带来的事项走 changed，这里一并接住。
- * 不弹的情况：事项已经有格子（本插件页面新建、标签指令认过、别处拖过）、
- * 写了 #Q1–#Q4 之类的指令标签（后台会认）、已经问过（qd.prompted 记着）。 */
+ * 不弹的情况：事项已经有格子（本插件页面新建、别处拖过、AI 分过）、已经问过（qd.prompted 记着）。 */
 import type { Changed } from "@nexttodo/plugin";
 import type { DataTask } from "./model";
-import { normalizeState, taskMarkerHit } from "./model";
+import { normalizeState } from "./model";
 import { STORE_PROMPTED, STORE_STATE } from "./sync";
 
 document.documentElement.style.margin = "0";
@@ -91,7 +90,7 @@ async function drain(): Promise<void> {
 
 async function consider(id: string, fallback?: DataTask): Promise<void> {
   if (!id) return;
-  // 等半秒：本插件页面新建、或后台认指令标签，都可能在刚建好这瞬间写 qd.state，别抢在它前面弹框。
+  // 等半秒：本插件页面新建或 AI 分格可能在刚建好这瞬间写 qd.state，别抢在它前面弹框。
   await sleep(500);
   try {
     const [rawState, rawPrompted, data] = await Promise.all([
@@ -104,7 +103,6 @@ async function consider(id: string, fallback?: DataTask): Promise<void> {
     const fresh = (data.tasks ?? []).find((item) => String(item.id) === id) ?? fallback;
     if (!fresh) return;
     if (fresh.status === "done" || fresh.status === "dropped") return;
-    if (taskMarkerHit(fresh)) return; // 写了 #Q1–#Q4（或象限名），交给对账去归格
     if (id in normalizePrompted(rawPrompted)) return; // 已经问过
     queue.push(fresh);
     void drain();

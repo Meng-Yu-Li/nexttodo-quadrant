@@ -84,13 +84,26 @@ nt-card {
   line-height: 1.35;
 }
 
+.bar-note-line,
+.bar-note-limit {
+  display: block;
+}
+
+.bar-note-limit {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.85;
+}
+
 /* 待归类：还没选过格子的事项，浮在四格上面，内容多时自己滚 */
 
 .triage {
   flex: 0 1 auto;
-  max-height: 36%;
+  max-height: 36vh;
+  max-height: 36dvh;
   min-height: 0;
   display: flex;
+  overflow: hidden;
   border-radius: var(--nt-radius);
 }
 
@@ -107,6 +120,18 @@ nt-card {
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
+  max-height: 36vh;
+  max-height: 36dvh;
+  overflow: hidden;
+}
+
+/* 待归类的事项多时，列表自己在这块高度里滚，不靠外层 flex 传递高度（nt-card 的插槽可能把高度链断开）。 */
+.triage .q-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(36vh - 72px);
+  max-height: calc(36dvh - 72px);
+  overflow-y: auto;
 }
 
 .triage .q-cap {

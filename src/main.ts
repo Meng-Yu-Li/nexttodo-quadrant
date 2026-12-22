@@ -280,7 +280,12 @@ function renderBar(): string {
       <span class="bar-label">${esc(t("标记", "Marks"))}</span>
       <nt-switch id="sync-toggle"${syncOn ? " checked" : ""} aria-label="${esc(t("标记同步", "Marker sync"))}"></nt-switch>
     </div>
-    <span slot="note" class="bar-note" id="sync-status">${esc(statusText())}</span>
+    <span slot="note" class="bar-note"><span id="sync-status" class="bar-note-line">${esc(statusText())}</span><span class="bar-note-limit">${esc(
+      t(
+        "插件受写入频率限制，同一时间无法写入过多，等待会自动完成",
+        "Plugins are rate-limited on writes; too many at once will finish automatically after a short wait",
+      ),
+    )}</span></span>
   </nt-card>`;
 }
 
@@ -380,7 +385,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.8.2</span></div>
+    )}</span><span class="mono">QUADRANT v1.8.4</span></div>
   </div>`;
 
   bindControls();

@@ -5,7 +5,7 @@
 import type { Changed } from "@nexttodo/plugin";
 import type { DataTask } from "./model";
 import { normalizeState } from "./model";
-import { STORE_PROMPTED, STORE_STATE } from "./sync";
+import { STORE_PROMPTED, STORE_SKIP, STORE_STATE } from "./sync";
 
 document.documentElement.style.margin = "0";
 document.body.style.cssText = "margin:0;height:0;padding:0;overflow:hidden;background:none";
@@ -19,6 +19,27 @@ function normalizePrompted(raw: unknown): Prompted {
     if (typeof at === "number" && Number.isFinite(at)) out[id] = at;
   }
   return out;
+}
+
+/** 待归类事项的「刚创建」时间：优先 created_at，缺失或不合理时退回 updated_at，统一成毫秒。 */
+function createdAtMs(task: DataTask): number {
+  const pick = (value: unknown): number => {
+    const n = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return n < 1e12 ? n * 1000 : n; // 秒级时间戳补成毫秒
+  };
+  return pick(task.created_at) || pick(task.updated_at) || 0;
+}
+
+function skipAtMs(raw: unknown): number {
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+}
+
+/** 点过「跳过」后，创建时间在点击前 1 分钟内的待归类事项都不再弹窗。 */
+function inSkipWindow(task: DataTask, skipAt: number): boolean {
+  if (!skipAt) return false;
+  const at = createdAtMs(task);
+  return at > 0 && at >= skipAt - 60_000 && at <= skipAt;
 }
 
 const zh = () => nt.context.language !== "en";
@@ -81,10 +102,28 @@ async function drain(): Promise<void> {
   try {
     while (queue.length) {
       const task = queue.shift();
-      if (task) await askQuadrant(task);
+      // 排队期间可能已经被分格、被问过，或用户点了「跳过」；问之前再确认一次。
+      if (task && (await stillNeedsAsking(task))) await askQuadrant(task);
     }
   } finally {
     busy = false;
+  }
+}
+
+async function stillNeedsAsking(task: DataTask): Promise<boolean> {
+  try {
+    const [rawState, rawPrompted, rawSkip] = await Promise.all([
+      nt.storage.get(STORE_STATE),
+      nt.storage.get(STORE_PROMPTED),
+      nt.storage.get(STORE_SKIP),
+    ]);
+    const id = String(task.id);
+    if (id in normalizeState(rawState)) return false; // 已经有格子
+    if (id in normalizePrompted(rawPrompted)) return false; // 已经问过
+    if (inSkipWindow(task, skipAtMs(rawSkip))) return false; // 被「跳过」覆盖
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -93,9 +132,10 @@ async function consider(id: string, fallback?: DataTask): Promise<void> {
   // 等半秒：本插件页面新建或 AI 分格可能在刚建好这瞬间写 qd.state，别抢在它前面弹框。
   await sleep(500);
   try {
-    const [rawState, rawPrompted, data] = await Promise.all([
+    const [rawState, rawPrompted, rawSkip, data] = await Promise.all([
       nt.storage.get(STORE_STATE),
       nt.storage.get(STORE_PROMPTED),
+      nt.storage.get(STORE_SKIP),
       nt.data(),
     ]);
     const state = normalizeState(rawState);
@@ -104,6 +144,7 @@ async function consider(id: string, fallback?: DataTask): Promise<void> {
     if (!fresh) return;
     if (fresh.status === "done" || fresh.status === "dropped") return;
     if (id in normalizePrompted(rawPrompted)) return; // 已经问过
+    if (inSkipWindow(fresh, skipAtMs(rawSkip))) return; // 点了「跳过」：这之前 1 分钟内的待归类事项不再问
     queue.push(fresh);
     void drain();
   } catch {

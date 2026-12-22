@@ -12,7 +12,7 @@ import {
   type QuadState,
   type QuadrantId,
 } from "./model";
-import { STORE_STATE, requestSync, writeQuadrant } from "./sync";
+import { STORE_SKIP, STORE_STATE, requestSync, trackedStorageSet, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const args = (nt.context.args && typeof nt.context.args === "object" && !Array.isArray(nt.context.args)
@@ -79,7 +79,7 @@ function render() {
     <div class="dlg-task">${esc(title || t("未命名事项", "Untitled"))}</div>
     <p class="dlg-sub">${esc(t("点一格，马上归位；拿不准就暂不归类，之后在详情里还能选。", "Tap one to file it now; or leave it unsorted and choose later in its details."))}</p>
     ${gridHtml(current, lang)}
-    <div class="dlg-foot"><button class="dlg-skip" type="button" id="skip">${esc(t("暂不归类", "Leave unsorted"))}</button></div>
+    <div class="dlg-foot"><button class="dlg-skip" type="button" id="skip-recent">${esc(t("跳过", "Skip"))}</button><button class="dlg-skip" type="button" id="skip">${esc(t("暂不归类", "Leave unsorted"))}</button></div>
   </div>`;
 }
 
@@ -108,8 +108,32 @@ async function choose(quadrant: QuadrantId) {
   }
 }
 
+async function skipRecent() {
+  if (busy) return;
+  busy = true;
+  try {
+    // 记下这次「跳过」的时刻：监听面板据此让这之前 1 分钟内新建的待归类事项不再弹窗，
+    // 它们本来就没有格子记录，也就是统一按「暂不归类」处理。
+    await trackedStorageSet(STORE_SKIP, Date.now());
+    await toast(t("最近 1 分钟的待归类事项已跳过", "Unsorted tasks from the last minute skipped"));
+    await nt.ui.close({ skipped: true });
+  } catch (err) {
+    busy = false;
+    const message = err instanceof Error ? err.message : String(err);
+    await toast(
+      message === "write budget"
+        ? t("写入太频繁，请稍后再试", "Too many writes; try again in a moment")
+        : message,
+    );
+  }
+}
+
 app.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
+  if (target.closest("#skip-recent")) {
+    void skipRecent();
+    return;
+  }
   if (target.closest("#skip")) {
     void nt.ui.close(null);
     return;

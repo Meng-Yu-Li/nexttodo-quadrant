@@ -41,12 +41,13 @@
 - `qd.state`：`{ [taskId]: "q1" | "q2" | "q3" | "q4" }`；没有记录就是「待归类」（不再视为 `q4`），标题后小标签显示「待归类」（中性色，rank 5，排在四格之后），日历标记跳过，四象限页顶部单独列出。页面、详情面板、选格对话框、后台读写前都先 `nt.storage.get` 再合并写回。
 - `qd.config`：`{ sync: boolean }`，默认 `true`。只控制星标与日历标记。
 - `qd.prompted`：`{ [taskId]: number }`，已经弹过选格框的事项，避免重复打扰；监听面板启动时清掉已不在的事项。
+- `qd.skip`：点击「跳过」的时刻（毫秒）。创建时间（`created_at`，缺失时退回 `updated_at`）在点击前 1 分钟内的待归类事项都不再弹选格框，保持待归类。
 - 1.8.1 起不再读取或取下任何指令标签（`#Q1`、`#重要不紧急` 等都只是普通标签）；也不再回填 Q4（不写 `qd.meta`），没记录的事项就是「待归类」。
 - 1.8.2 起也不再从旧版 `重要` / `紧急` 标签推断象限：没有 `qd.state` 时全部按「待归类」显示，不猜、不写。插件全程不读写事项的 `tags`。
 
 ## 新建后弹窗的判定（`src/watch.ts`）
 
-`task.created` 只由本机界面改动触发；AI/agent、别的设备或共享成员带来的事项不发 `task.created`，改走 `changed`（`Changed.tasks` 是事项 id 列表，带 `by: user | agent | member`），监听面板两个事件都接。本插件自己做的新建不触发。流程：等 500ms（让页内新建或 AI 分格先写完 `qd.state`）→ 重读 `qd.state`、`qd.prompted` 和最新数据 → 有格子、已问过、已完成/放弃的都跳过 → 记入 `qd.prompted` → `nt.ui.dialog("assign", { title, args: { task, title } })` → 对话框里点格就写 `qd.state`、对账、`nt.ui.close({ quadrant })`；点「暂不归类」或关掉就 `nt.ui.close(null)`。
+`task.created` 只由本机界面改动触发；AI/agent、别的设备或共享成员带来的事项不发 `task.created`，改走 `changed`（`Changed.tasks` 是事项 id 列表，带 `by: user | agent | member`），监听面板两个事件都接。本插件自己做的新建不触发。流程：等 500ms（让页内新建或 AI 分格先写完 `qd.state`）→ 重读 `qd.state`、`qd.prompted`、`qd.skip` 和最新数据 → 有格子、已问过、已完成/放弃、在跳过窗口内的都跳过 → 记入 `qd.prompted` → `nt.ui.dialog("assign", { title, args: { task, title } })` → 对话框里点格就写 `qd.state`、对账、`nt.ui.close({ quadrant })`；点「暂不归类」或关掉就 `nt.ui.close(null)`；点「跳过」写 `qd.skip = Date.now()` 并 `nt.ui.close({ skipped: true })`，队列里其它刚创建的待归类事项在弹出前会再次检查，直接略过。顶部状态栏第二行固定显示写入频率提示。
 
 ## 写入与限流
 
@@ -67,6 +68,8 @@
 
 ## 更新记录
 
+- **1.8.4**：顶部状态栏下方加一句写入频率说明（「插件受写入频率限制，同一时间无法写入过多，等待会自动完成」）；选格对话框在「暂不归类」左边新增「跳过」按钮，点击后这之前 1 分钟内新建的待归类事项不再逐个弹窗，统一保持待归类（`qd.skip` 记录跳过时刻，监听面板对队列项弹窗前复核）。
+- **1.8.3**：修复手机端「待归类」事项多时列表溢出卡片、盖到四格看板上的布局问题——`待归类` 区域与其中的 `.q-list` 改用明确的 `36dvh` 高度上限并内部滚动，不再依赖经 `nt-card` 插槽传递的 flex 高度。
 - **1.8.2**：去掉旧版 `重要` / `紧急` 标签的只读迁移（`migrateState` / `quadrantFromTags`）——插件不再读取事项标签，首次打开没有 `qd.state` 时不再推断或写入格子，全部按「待归类」；首次加载失败时也不再用空状态覆盖已有 `qd.state`。
 - **1.8.1**：去掉 1.7.0 的 Q4 回填迁移（`backfillQ4` / `ensureBackfilled` / `qd.meta`）和 `#Q1`–`#Q4` 等指令标签识别与摘除（`MARKER_TAGS` / `taskMarkerHit` / `consumeMarkers` / `markerCleanupOp`）；没记录的事项一律是「待归类」，插件不再改动或取下事项上的任何标签；`assign` 动作与各页面只写 `qd.state` 再对账。
 - **1.8.0**：新增 agent 动作 `list`（只读看当前分格）与 `assign`（给事项设格或清回待归类），AI 可经 MCP 的 `plugin_run` / 命令行的 `plugin-run` 直接分象限；写 `qd.state`、清残留指令标签并等一次对账写完小标签与日历标记后才返回。

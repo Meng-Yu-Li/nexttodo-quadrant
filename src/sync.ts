@@ -15,6 +15,8 @@ export const STORE_CONFIG = "qd.config";
 export const STORE_STATE = "qd.state";
 /** 已经弹过选格框的事项（避免重复打扰）。 */
 export const STORE_PROMPTED = "qd.prompted";
+/** 点「跳过」的时刻：创建时间在这之前 1 分钟内的待归类事项不再弹选格框。 */
+export const STORE_SKIP = "qd.skip";
 
 /** NextTodo 每个插件每分钟硬上限 60 次写入；插件自己留出余量给新建/保存象限等动作。 */
 const SOFT_WRITE_LIMIT = 48;

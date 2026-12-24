@@ -266,23 +266,30 @@ async function toast(message: string) {
 
 /* ───────────────────────── 组装界面 ───────────────────────── */
 
+function folderOptionLabel(option: Analysis["folderOptions"][number]): string {
+  const label = option.id === ROOT_FILTER ? t("未归档", "No folder") : option.label || t("未归档", "No folder");
+  return option.shared ? `${label} · ${t("共享", "Shared")}` : label;
+}
+
 function renderBar(): string {
   const options: string[] = [
     `<option value="${ALL_FILTER}"${folderFilter === ALL_FILTER ? " selected" : ""}>${esc(t("全部文件夹", "All folders"))}</option>`,
   ];
+  let currentLabel = t("全部文件夹", "All folders");
   if (analysis) {
     for (const option of analysis.folderOptions) {
-      const label = option.id === ROOT_FILTER ? t("未归档", "No folder") : option.label || t("未归档", "No folder");
-      const shared = option.shared ? ` · ${t("共享", "Shared")}` : "";
       options.push(
-        `<option value="${esc(option.id)}"${folderFilter === option.id ? " selected" : ""}>${esc(label + shared)}</option>`,
+        `<option value="${esc(option.id)}"${folderFilter === option.id ? " selected" : ""}>${esc(folderOptionLabel(option))}</option>`,
       );
     }
+    const currentOption = analysis.folderOptions.find((option) => option.id === folderFilter);
+    if (currentOption) currentLabel = folderOptionLabel(currentOption);
   }
   return `<div class="bar">
     <div class="bar-row">
       <label class="bar-pill">
-        <select id="folder-filter" aria-label="${esc(t("只看某个文件夹", "Only one folder"))}">${options.join("")}</select>
+        <span class="bar-pill-label">${esc(currentLabel)}</span>
+        <select id="folder-filter" class="bar-pill-select" aria-label="${esc(t("只看某个文件夹", "Only one folder"))}">${options.join("")}</select>
         <svg class="bar-pill-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </label>
       <span class="bar-mark">
@@ -335,9 +342,8 @@ function renderQuadrant(meta: QuadrantMeta, items: TaskInfo[]): string {
     <nt-card>
       <div class="qc">
         <div class="q-cap">
-          <span class="q-dot" aria-hidden="true"></span>
           <span class="q-name">${esc(name)}</span>
-          <span class="q-count">${list.length}</span>
+          <span class="q-count">(${list.length})</span>
           <button class="q-add" type="button" data-add="${meta.id}" aria-label="${esc(
             t(`新增事项到${name}`, `Add a task to ${name}`),
           )}">＋</button>
@@ -360,9 +366,8 @@ function renderTriage(items: TaskInfo[]): string {
     <nt-card>
       <div class="triage-body">
         <div class="q-cap">
-          <span class="q-dot" aria-hidden="true"></span>
           <span class="q-name">${esc(name)}</span>
-          <span class="q-count">${items.length}</span>
+          <span class="q-count">(${items.length})</span>
           <button class="triage-toggle" type="button" data-toggle-triage aria-expanded="${collapsed ? "false" : "true"}" aria-label="${esc(
             collapsed ? t("展开待归类", "Expand unsorted") : t("收起待归类", "Collapse unsorted"),
           )}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -379,6 +384,7 @@ function renderTriage(items: TaskInfo[]): string {
 }
 
 function render() {
+  clearDragState();
   if (booting && !analysis) {
     app.innerHTML = `<div class="page"><div class="loading">${esc(t("加载中…", "Loading…"))}</div></div>`;
     return;
@@ -403,7 +409,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.9.0</span></div>
+    )}</span><span class="mono">QUADRANT v1.9.7</span></div>
   </div>`;
 
   bindControls();
@@ -543,6 +549,20 @@ interface DragState {
 let drag: DragState | null = null;
 let suppressClick = false;
 
+/** ghost 挂在 document.body 上，不在 app 容器内；render 重建 DOM 或拖拽中断时都要兜底清掉，避免残影压住四格。 */
+function clearDragGhosts() {
+  for (const ghost of document.body.querySelectorAll<HTMLElement>(".drag-ghost")) ghost.remove();
+}
+
+function clearDragState() {
+  if (drag && drag.timer !== null) window.clearTimeout(drag.timer);
+  clearDragGhosts();
+  app.querySelectorAll<HTMLElement>(".is-dragging").forEach((el) => el.classList.remove("is-dragging"));
+  app.querySelectorAll<HTMLElement>(".drop-target").forEach((el) => el.classList.remove("drop-target"));
+  document.documentElement.classList.remove("qd-dragging");
+  drag = null;
+}
+
 function quadRects(): { q: QuadrantId; rect: DOMRect }[] {
   const out: { q: QuadrantId; rect: DOMRect }[] = [];
   for (const el of app.querySelectorAll<HTMLElement>(".quad")) {
@@ -572,6 +592,7 @@ function preventTouch(event: TouchEvent) {
 
 function startDrag() {
   if (!drag) return;
+  clearDragGhosts();
   const { row } = drag;
   const rect = row.getBoundingClientRect();
   const ghost = row.cloneNode(true) as HTMLElement;
@@ -603,17 +624,13 @@ function moveGhost() {
 function endDrag(commit: boolean) {
   if (!drag) return;
   const d = drag;
-  drag = null;
-  if (d.timer !== null) window.clearTimeout(d.timer);
+  const ghost = d.ghost;
   document.removeEventListener("touchmove", preventTouch);
   document.documentElement.classList.remove("qd-dragging");
   markTarget(null);
-  const ghost = d.ghost;
   d.row.classList.remove("is-dragging");
-  if (ghost) {
-    ghost.classList.add("drop-out");
-    window.setTimeout(() => ghost.remove(), 180);
-  }
+  if (ghost) ghost.remove();
+  drag = null;
   if (!d.active) return;
   suppressClick = true;
   window.setTimeout(() => {

@@ -49,32 +49,99 @@ nt-card {
   padding: 4px 0 12px;
 }
 
-/* 顶部一条：文件夹 + 标记开关 */
+/* 顶部轻量工具行：小胶囊文件夹筛选 + 缩小版标记开关；不用卡片外框 */
 
 .bar {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .bar-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
+  height: 30px;
+  min-height: 30px;
 }
 
-.bar-row nt-select {
-  flex: 1 1 auto;
+.bar-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  max-width: calc(100% - 112px);
+  flex: 0 1 auto;
   min-width: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nt-text) 7%, transparent);
+  color: var(--nt-text);
+}
+
+.bar-pill select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 22px 0 11px;
+  border: 0;
+  outline: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.bar-pill:focus-within {
+  outline: 2px solid var(--nt-primary);
+  outline-offset: 1px;
+}
+
+.bar-pill-caret {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  color: var(--nt-text-variant);
+  pointer-events: none;
+}
+
+.bar-mark {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  height: 28px;
 }
 
 .bar-label {
-  flex: none;
   color: var(--nt-text-variant);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1;
 }
 
-.bar-row nt-switch {
+.bar-switch {
+  position: relative;
+  width: 37px;
+  height: 28px;
   flex: none;
+}
+
+.bar-switch nt-switch {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%) scale(0.68);
+  transform-origin: right center;
 }
 
 .bar-note {

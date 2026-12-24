@@ -267,27 +267,36 @@ async function toast(message: string) {
 /* ───────────────────────── 组装界面 ───────────────────────── */
 
 function renderBar(): string {
-  const options: string[] = [`<option value="${ALL_FILTER}">${esc(t("全部文件夹", "All folders"))}</option>`];
+  const options: string[] = [
+    `<option value="${ALL_FILTER}"${folderFilter === ALL_FILTER ? " selected" : ""}>${esc(t("全部文件夹", "All folders"))}</option>`,
+  ];
   if (analysis) {
     for (const option of analysis.folderOptions) {
       const label = option.id === ROOT_FILTER ? t("未归档", "No folder") : option.label || t("未归档", "No folder");
       const shared = option.shared ? ` · ${t("共享", "Shared")}` : "";
-      options.push(`<option value="${esc(option.id)}">${esc(label + shared)}</option>`);
+      options.push(
+        `<option value="${esc(option.id)}"${folderFilter === option.id ? " selected" : ""}>${esc(label + shared)}</option>`,
+      );
     }
   }
-  return `<nt-card class="bar">
+  return `<div class="bar">
     <div class="bar-row">
-      <nt-select id="folder-filter" value="${esc(folderFilter)}" aria-label="${esc(t("只看某个文件夹", "Only one folder"))}">${options.join("")}</nt-select>
-      <span class="bar-label">${esc(t("标记", "Marks"))}</span>
-      <nt-switch id="sync-toggle"${syncOn ? " checked" : ""} aria-label="${esc(t("标记同步", "Marker sync"))}"></nt-switch>
+      <label class="bar-pill">
+        <select id="folder-filter" aria-label="${esc(t("只看某个文件夹", "Only one folder"))}">${options.join("")}</select>
+        <svg class="bar-pill-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </label>
+      <span class="bar-mark">
+        <span class="bar-label">${esc(t("标记", "Marks"))}</span>
+        <span class="bar-switch"><nt-switch id="sync-toggle"${syncOn ? " checked" : ""} aria-label="${esc(t("标记同步", "Marker sync"))}"></nt-switch></span>
+      </span>
     </div>
-    <span slot="note" class="bar-note"><span id="sync-status" class="bar-note-line">${esc(statusText())}</span><span class="bar-note-limit">${esc(
+    <div class="bar-note"><span id="sync-status" class="bar-note-line">${esc(statusText())}</span><span class="bar-note-limit">${esc(
       t(
         "插件受写入频率限制，同一时间无法写入过多，等待会自动完成",
         "Plugins are rate-limited on writes; too many at once will finish automatically after a short wait",
       ),
-    )}</span></span>
-  </nt-card>`;
+    )}</span></div>
+  </div>`;
 }
 
 function renderTask(item: TaskInfo): string {
@@ -394,7 +403,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.8.8</span></div>
+    )}</span><span class="mono">QUADRANT v1.8.9</span></div>
   </div>`;
 
   bindControls();

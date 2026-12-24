@@ -28,7 +28,7 @@ nt-card {
 .page {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
   max-width: 980px;
   height: 100dvh;
@@ -71,30 +71,39 @@ nt-card {
   display: inline-flex;
   align-items: center;
   height: 28px;
-  max-width: calc(100% - 112px);
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   border-radius: 999px;
   background: color-mix(in srgb, var(--nt-text) 7%, transparent);
   color: var(--nt-text);
 }
 
-.bar-pill select {
-  appearance: none;
-  -webkit-appearance: none;
-  height: 28px;
-  max-width: 100%;
-  margin: 0;
+/* 可见文案负责省略；select 透明铺满胶囊负责弹出原生下拉 */
+.bar-pill-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   padding: 0 22px 0 11px;
-  border: 0;
-  outline: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.2;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-pill-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  color: transparent;
+  opacity: 0;
   cursor: pointer;
 }
 
@@ -165,26 +174,27 @@ nt-card {
 /* 待归类：还没选过格子的事项，浮在四格上面，内容多时自己滚 */
 
 .triage {
-  flex: 0 1 auto;
+  /* 不随看板收缩：否则展开态事项减少、收起态只剩标题栏时，会被 flex:1 的看板反压压扁 */
+  flex: 0 0 auto;
+  width: 100%;
   max-height: 36vh;
   max-height: 36dvh;
   min-height: 0;
-  display: flex;
   overflow: hidden;
   border-radius: var(--nt-radius);
 }
 
 .triage > nt-card {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
+  display: block;
   width: 100%;
 }
 
+/* 高度按内容撑开，不依赖外层 flex 传高度：nt-card 插槽可能把高度/宽度链断开，
+   这里显式给满宽、自身也不收缩，只留 36vh 兜底上限，列表事项多时在自己的 max-height 内滚动。 */
 .triage-body {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  width: 100%;
   flex-direction: column;
   min-height: 0;
   max-height: 36vh;
@@ -192,9 +202,7 @@ nt-card {
   overflow: hidden;
 }
 
-/* 待归类的事项多时，列表自己在这块高度里滚，不靠外层 flex 传递高度（nt-card 的插槽可能把高度链断开）。 */
 .triage .q-list {
-  flex: 1 1 auto;
   min-height: 0;
   max-height: calc(36vh - 72px);
   max-height: calc(36dvh - 72px);
@@ -202,12 +210,19 @@ nt-card {
 }
 
 .triage .q-cap {
+  padding-left: 10px;
   border-radius: var(--nt-radius) var(--nt-radius) 0 0;
 }
 
-.triage .q-dot {
-  background: var(--nt-outline);
-  box-shadow: inset 0 0 0 1.5px var(--nt-surface);
+/* 计数与展开/收起箭头贴到卡片右侧 */
+.triage .q-count {
+  margin-left: auto;
+}
+
+/* 待归类：中性淡底药丸，仍用普通文字色 */
+.triage .q-name {
+  background: color-mix(in srgb, var(--nt-text-variant) 18%, var(--nt-group));
+  color: var(--nt-text);
 }
 
 .triage-toggle {
@@ -252,7 +267,7 @@ nt-card {
 
 .triage-hint {
   flex: none;
-  padding: 3px 10px 7px;
+  padding: 4px 9px 8px;
   color: var(--nt-text-variant);
   font-size: 10.5px;
   line-height: 1.35;
@@ -262,12 +277,35 @@ nt-card {
 /* 四格：一屏铺满，每格自己滚 */
 
 .board {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 6px;
+  gap: 8px;
+}
+
+/* 看板中心短十字参考线：横、竖两段交于中心，辅助对齐视线，不挡交互 */
+.board::before,
+.board::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: color-mix(in srgb, var(--nt-outline-variant) 65%, transparent);
+  pointer-events: none;
+}
+
+.board::before {
+  width: 32px;
+  height: 1px;
+}
+
+.board::after {
+  width: 1px;
+  height: 32px;
 }
 
 .quad {
@@ -282,6 +320,7 @@ nt-card {
  * .qc 原来用 position:absolute 就挂在高度为 0 的 .card 上被裁掉，这里改回正常文档流并撑满。 */
 .quad > nt-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
@@ -292,6 +331,7 @@ nt-card {
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
 }
@@ -299,99 +339,81 @@ nt-card {
 .q-cap {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
-  min-height: 44px;
-  padding: 0 2px 0 8px;
-  border-radius: var(--nt-radius-small, 8px) var(--nt-radius-small, 8px) 0 0;
-  background: var(--nt-group);
-}
-
-.q-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--nt-outline);
-}
-
-.q-name {
-  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  color: var(--nt-text);
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.2;
-  text-overflow: ellipsis;
+  min-height: 44px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--nt-radius-small, 8px) var(--nt-radius-small, 8px) 0 0;
+}
+
+/* 象限标签：实心彩色药丸，反白文字 */
+.q-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.3;
 }
 
 .q-count {
   flex: none;
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--nt-surface-container);
   color: var(--nt-text-variant);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-align: center;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
+/* 44px 的点击区，无底色的线条 ＋ */
 .q-add {
   flex: none;
+  display: grid;
+  place-items: center;
   width: 44px;
   height: 44px;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--nt-text-variant);
-  font-size: 19px;
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
 
 .q-add:active {
   background: var(--nt-press);
+  border-radius: var(--nt-radius-small, 8px);
 }
 
-/* 每格的颜色：朱砂、靛青、琥珀、灰 */
+/* 每格药丸的颜色：朱砂、靛青、琥珀、灰，文字用随主题反转的反白色 */
 
-.quad[data-q="q1"] .q-cap {
-  background: var(--nt-group);
-  background: color-mix(in srgb, var(--nt-error) 13%, var(--nt-group));
-}
-
-.quad[data-q="q1"] .q-dot {
+.quad[data-q="q1"] .q-name {
   background: var(--nt-error);
+  color: var(--nt-on-primary);
 }
 
-.quad[data-q="q2"] .q-cap {
-  background: var(--nt-group);
-  background: color-mix(in srgb, var(--nt-primary) 13%, var(--nt-group));
-}
-
-.quad[data-q="q2"] .q-dot {
+.quad[data-q="q2"] .q-name {
   background: var(--nt-primary);
+  color: var(--nt-on-primary);
 }
 
-.quad[data-q="q3"] .q-cap {
-  background: var(--nt-group);
-  background: color-mix(in srgb, var(--nt-warn) 18%, var(--nt-group));
-}
-
-.quad[data-q="q3"] .q-dot {
+.quad[data-q="q3"] .q-name {
   background: var(--nt-warn);
+  color: var(--nt-on-warn);
 }
 
-.quad[data-q="q4"] .q-cap {
-  background: var(--nt-group);
-  background: color-mix(in srgb, var(--nt-text-variant) 13%, var(--nt-group));
-}
-
-.quad[data-q="q4"] .q-dot {
+.quad[data-q="q4"] .q-name {
   background: var(--nt-outline);
+  color: var(--nt-on-primary);
 }
 
 /* 拖到哪一格，哪一格亮边 */
@@ -405,16 +427,16 @@ nt-card {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 2px 4px 6px;
+  padding: 2px 2px 6px 8px;
   -webkit-overflow-scrolling: touch;
 }
 
 .q-empty {
-  padding: 8px 0;
+  padding: 8px 8px 8px 9px;
   color: var(--nt-text-variant);
   font-size: 11.5px;
   line-height: 1.35;
-  opacity: 0.9;
+  opacity: 0.82;
 }
 
 /* 一条事项 */
@@ -424,12 +446,7 @@ nt-card {
   align-items: flex-start;
   gap: 0;
   min-height: 44px;
-  border-top: 1px solid var(--nt-outline-variant);
   touch-action: pan-y;
-}
-
-.task:first-child {
-  border-top: 0;
 }
 
 .task.is-dragging {
@@ -487,7 +504,7 @@ nt-card {
   overflow: hidden;
   color: var(--nt-text);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.28;
   word-break: break-word;
 }

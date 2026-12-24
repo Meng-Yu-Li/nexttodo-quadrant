@@ -383,6 +383,11 @@ nt-card {
   background: var(--nt-warn);
 }
 
+.quad[data-q="q4"] .q-cap {
+  background: var(--nt-group);
+  background: color-mix(in srgb, var(--nt-text-variant) 13%, var(--nt-group));
+}
+
 .quad[data-q="q4"] .q-dot {
   background: var(--nt-outline);
 }

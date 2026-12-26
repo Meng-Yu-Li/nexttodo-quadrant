@@ -3,7 +3,6 @@ import type { PluginOp, TaskId } from "@nexttodo/plugin";
 import {
   ALL_FILTER,
   QUADRANTS,
-  QUADRANT_BY_ID,
   ROOT_FILTER,
   analyze,
   filterItems,
@@ -20,6 +19,9 @@ import {
   type QuadrantMeta,
   type QuadState,
   type TaskInfo,
+  type QuadrantNameMap,
+  namesFromConfig,
+  DEFAULT_QUADRANT_NAMES,
 } from "./model";
 import {
   STORE_CONFIG,
@@ -35,10 +37,12 @@ import {
 } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
+const placeSettings = nt.context.place === "settings";
 const zh = () => lang === "zh";
 const t = (zhText: string, enText: string) => (zh() ? zhText : enText);
 const esc = (value: unknown) =>
   String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+const nameOf = (id: QuadrantId) => names[id][zh() ? "zh" : "en"];
 
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let analysis: Analysis | null = null;
@@ -47,6 +51,7 @@ let state: QuadState = {};
 let stateReady = false;
 let folderFilter = ALL_FILTER;
 let syncOn = true;
+let names: QuadrantNameMap = namesFromConfig(null);
 let booting = true;
 let loadError: string | null = null;
 let adding: QuadrantId | null = null;
@@ -54,7 +59,6 @@ let triageCollapsed = false;
 let creating = false;
 let busy = false;
 let stateDirty = false;
-let configDirty = false;
 let reloadTimer: number | undefined;
 let actionStatus = "";
 let lastActionAt = 0;
@@ -99,7 +103,7 @@ async function loadData(initial = false) {
       const pruned = pruneState(state, tasks);
       if (pruned !== state) state = pruned;
     }
-    const base = analyze(next, lang, state);
+    const base = analyze(next, lang, state, todayStr(), names);
     const dueTexts = await Promise.all(base.active.map((item) => dueLabelFor(item.task, item.dueDate)));
     const active = base.active.map((item, index) => ({ ...item, dueText: dueTexts[index] ?? "" }));
     analysis = { ...base, active };
@@ -118,23 +122,26 @@ async function loadData(initial = false) {
 
 /* ───────────────────────── 插件自己的两样数据 ───────────────────────── */
 
+async function readConfig() {
+  const cfg = await nt.storage.get(STORE_CONFIG);
+  const sync = !(cfg && typeof cfg === "object" && !Array.isArray(cfg) && cfg.sync === false);
+  return { sync, names: namesFromConfig(cfg) };
+}
+
 async function loadConfig() {
   try {
-    const cfg = await nt.storage.get(STORE_CONFIG);
-    if (cfg && typeof cfg === "object" && !Array.isArray(cfg) && typeof cfg.sync === "boolean") syncOn = cfg.sync;
+    const cfg = await readConfig();
+    names = cfg.names;
+    syncOn = cfg.sync;
   } catch {
-    syncOn = true;
+    // 暂时读不到时保留上次显示的配置。
   }
 }
 
-async function saveConfig() {
-  try {
-    await trackedStorageSet(STORE_CONFIG, { sync: syncOn });
-    configDirty = false;
-  } catch (err) {
-    configDirty = true;
-    console.warn("[Quadrant] config not saved:", err);
-  }
+async function saveConfig(cfg: { sync: boolean; names: QuadrantNameMap }) {
+  await trackedStorageSet(STORE_CONFIG, { sync: cfg.sync, names: JSON.parse(JSON.stringify(cfg.names)) });
+  names = cfg.names;
+  syncOn = cfg.sync;
 }
 
 async function loadState() {
@@ -172,8 +179,7 @@ async function persistQuadrant(taskId: string, quadrant: QuadrantId): Promise<bo
 }
 
 async function toggleSync(next: boolean) {
-  syncOn = next;
-  await saveConfig();
+  await saveConfig({ ...await readConfig(), sync: next });
   await requestSync();
   render();
   if (syncOn) {
@@ -325,7 +331,7 @@ function renderTask(item: TaskInfo): string {
 }
 
 function renderAddRow(meta: QuadrantMeta): string {
-  const name = zh() ? meta.zh : meta.en;
+  const name = nameOf(meta.id);
   return `<div class="add-row">
     <input class="add-input" id="add-input" type="text" enterkeyhint="done" autocomplete="off" placeholder="${esc(
       t(`新增到「${name}」，回车保存`, `Add to “${name}”, Enter to save`),
@@ -336,7 +342,7 @@ function renderAddRow(meta: QuadrantMeta): string {
 function renderQuadrant(meta: QuadrantMeta, items: TaskInfo[]): string {
   const list = itemsByQuadrant(items, meta.id);
   const rows = list.map(renderTask).join("");
-  const name = zh() ? meta.zh : meta.en;
+  const name = nameOf(meta.id);
   const hint = zh() ? meta.zhHint : meta.enHint;
   return `<section class="quad" data-q="${meta.id}">
     <nt-card>
@@ -383,6 +389,47 @@ function renderTriage(items: TaskInfo[]): string {
   </section>`;
 }
 
+function renderSettingsPage() {
+  const rows = QUADRANTS.map((meta) => {
+    const { id } = meta;
+    return `<label class="settings-row"><span class="settings-label"><strong>${esc(id.toUpperCase())}</strong><small>${esc(t("四象限分组名称", "Quadrant group name"))}</small></span><input class="name-input" data-name="${id}" maxlength="30" value="${esc(names[id][lang])}" aria-label="${esc(t(`${id.toUpperCase()} 名称`, `${id.toUpperCase()} name`))}" placeholder="${esc(lang === "zh" ? meta.zh : meta.en)}" /></label>`;
+  }).join("");
+  app.innerHTML = `<div class="settings-page"><nt-card><div class="settings-card">
+    <h1>${esc(t("四象限设置", "Quadrant settings"))}</h1>
+    <p class="settings-help">${esc(t("修改分组名称后，待办标题旁的小标签也会更新，最多显示 8 个字。事项归类和颜色不变。", "Task badges show up to 8 characters of the new name. Assignments and colours stay unchanged."))}</p>
+    <div class="settings-list">${rows}</div>
+    <div class="settings-actions"><button id="save-settings" type="button">${esc(t("保存", "Save"))}</button><button id="reset-settings" class="secondary" type="button">${esc(t("恢复默认", "Restore defaults"))}</button></div>
+    <p id="settings-status" class="settings-status" role="status"></p>
+  </div></nt-card></div>`;
+  const status = app.querySelector<HTMLElement>("#settings-status")!;
+  const inputs = app.querySelectorAll<HTMLInputElement>("[data-name]");
+  const controls = app.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button");
+  app.querySelector("#reset-settings")!.addEventListener("click", () => {
+    for (const input of inputs) input.value = DEFAULT_QUADRANT_NAMES[input.dataset.name as QuadrantId][lang];
+    status.textContent = t("点击保存以恢复默认名称", "Save to restore defaults");
+  });
+  app.querySelector("#save-settings")!.addEventListener("click", async () => {
+    controls.forEach(control => control.disabled = true);
+    status.textContent = t("保存中…", "Saving…");
+    try {
+      // 设置弹窗和主页共用配置，只改当前语言，保留主页最新的标记开关。
+      const cfg = await readConfig();
+      for (const input of inputs) {
+        const id = input.dataset.name as QuadrantId;
+        cfg.names[id][lang] = input.value.trim().slice(0, 30) || DEFAULT_QUADRANT_NAMES[id][lang];
+      }
+      await saveConfig(cfg);
+      if (cfg.sync) void requestSync();
+      for (const input of inputs) input.value = nameOf(input.dataset.name as QuadrantId);
+      status.textContent = t("已保存", "Saved");
+    } catch {
+      status.textContent = t("保存失败，请重试", "Save failed. Try again.");
+    } finally {
+      controls.forEach(control => control.disabled = false);
+    }
+  });
+}
+
 function render() {
   clearDragState();
   if (booting && !analysis) {
@@ -409,7 +456,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.9.7</span></div>
+    )}</span><span class="mono">QUADRANT v1.10.7</span></div>
   </div>`;
 
   bindControls();
@@ -468,7 +515,7 @@ async function createTask(quadrant: QuadrantId, rawTitle: string) {
   const id = nt.id();
   const op: PluginOp = { op: "task.create", id, title };
   if (folderId) op.folder_id = folderId;
-  const name = zh() ? QUADRANT_BY_ID[quadrant].zh : QUADRANT_BY_ID[quadrant].en;
+  const name = nameOf(quadrant);
   try {
     await trackedApply([op]);
   } catch (err) {
@@ -498,7 +545,7 @@ async function moveTask(taskId: string, quadrant: QuadrantId) {
   if (busy) return;
   busy = true;
   await persistQuadrant(taskId, quadrant);
-  const name = zh() ? QUADRANT_BY_ID[quadrant].zh : QUADRANT_BY_ID[quadrant].en;
+  const name = nameOf(quadrant);
   try {
     await loadData(false);
     setActionStatus(t(`已移到「${name}」`, `Moved to “${name}”`), 2600);
@@ -748,7 +795,7 @@ function scheduleReload() {
   if (reloadTimer !== undefined) window.clearTimeout(reloadTimer);
   reloadTimer = window.setTimeout(() => {
     reloadTimer = undefined;
-    void loadData(false).then(() => requestSyncSoon(350));
+    void loadConfig().then(() => loadData(false)).then(() => requestSyncSoon(350));
   }, 220);
 }
 
@@ -763,16 +810,22 @@ async function updateContext() {
 
 async function boot() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  if (placeSettings) {
+    app.textContent = t("加载中…", "Loading…");
+    try {
+      names = (await readConfig()).names;
+      renderSettingsPage();
+    } catch {
+      app.textContent = t("设置读取失败，请重新打开设置。", "Could not load settings. Please reopen them.");
+    }
+    return;
+  }
   bindAppEvents();
   bindDrag();
   render();
-  // 每次对账前先把没存成功的象限 / 配置落盘：先保业务状态，再写展示星标。
+  // 每次对账前先把没存成功的象限落盘，再写展示星标。
   setBeforeSyncHook(async () => {
     if (stateDirty) await saveState();
-    if (configDirty) {
-      await trackedStorageSet(STORE_CONFIG, { sync: syncOn });
-      configDirty = false;
-    }
   });
   onSyncStatus(() => refreshStatusNode());
   await loadConfig();

@@ -2,7 +2,9 @@ import type { Badge, Data, Mark, PluginOp } from "@nexttodo/plugin";
 import {
   addDays,
   analyze,
+  namesFromConfig,
   normalizeState,
+  type QuadrantNameMap,
   todayStr,
   withQuadrant,
   type QuadrantId,
@@ -119,6 +121,7 @@ function chunks<T>(entries: [string, T][], size: number): [string, T][][] {
 interface RawData {
   data: Data;
   state: QuadState;
+  names: QuadrantNameMap;
   syncOn: boolean;
   actualBadges: { task: string; badge: Badge }[];
   actualMarks: { day: string; mark: Mark }[];
@@ -167,6 +170,7 @@ async function readRaw(): Promise<RawData> {
   return {
     data,
     state: normalizeState(rawState),
+    names: namesFromConfig(rawConfig),
     syncOn: syncEnabled(rawConfig),
     actualBadges: actualBadges.map((item) => ({ task: String(item.task), badge: item.badge })),
     actualMarks: actualMarks.map((item) => ({ day: item.day, mark: item.mark })),
@@ -175,7 +179,7 @@ async function readRaw(): Promise<RawData> {
 }
 
 function buildSnapshot(raw: RawData, state: QuadState): Snapshot {
-  const analysis = analyze(raw.data, lang(), state, raw.today);
+  const analysis = analyze(raw.data, lang(), state, raw.today, raw.names);
   return {
     desiredBadges: raw.syncOn ? analysis.badges : {},
     desiredMarks: raw.syncOn ? analysis.marks : {},

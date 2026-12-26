@@ -6,7 +6,8 @@
 html,
 body {
   margin: 0;
-  height: 100%;
+  /* 宿主从内容测量设置页高度，不能让根元素依赖初始为 0 的 iframe。 */
+  height: auto;
   color: var(--nt-text);
   font-family: var(--nt-font);
   font-size: var(--nt-font-size);
@@ -23,6 +24,88 @@ nt-card {
   display: block;
   margin: 0;
   min-width: 0;
+}
+
+.settings-page {
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.settings-card {
+  padding: 18px;
+}
+
+.settings-card h1 {
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+
+.settings-help {
+  margin: 0 0 16px;
+  color: var(--nt-text-variant);
+  line-height: 1.5;
+}
+
+.settings-list {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-label {
+  display: grid;
+  flex: 0 0 min(120px, 35%);
+  gap: 2px;
+}
+
+.settings-label small,
+.settings-status {
+  color: var(--nt-text-variant);
+}
+
+.name-input {
+  min-width: 0;
+  flex: 1;
+  box-sizing: border-box;
+  border: 1px solid var(--nt-outline-variant);
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: var(--nt-surface);
+  color: var(--nt-text);
+  font: inherit;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.settings-actions button {
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 14px;
+  background: var(--nt-primary);
+  color: var(--nt-on-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-actions button.secondary {
+  background: var(--nt-surface-variant);
+  color: var(--nt-text);
+}
+
+.settings-status {
+  min-height: 1.3em;
+  margin: 10px 0 0;
+  font-size: 13px;
 }
 
 .page {

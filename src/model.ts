@@ -18,6 +18,18 @@ export const UNSORTED_RANK = 5;
 export const UNSORTED_BADGE: Record<Lang, string> = { zh: "待归类", en: "Unsorted" };
 export const UNSORTED_MARK: Record<Lang, string> = { zh: "待归类", en: "Unsorted" };
 
+export interface QuadrantNames {
+  zh: string;
+  en: string;
+}
+
+export type QuadrantNameMap = Record<QuadrantId, QuadrantNames>;
+
+export interface QuadConfig {
+  sync: boolean;
+  names: QuadrantNameMap;
+}
+
 export interface QuadrantMeta {
   id: QuadrantId;
   zh: string;
@@ -111,6 +123,40 @@ export const QUADRANT_BY_ID: Record<QuadrantId, QuadrantMeta> = {
 };
 
 export const QUADRANT_IDS: QuadrantId[] = ["q1", "q2", "q3", "q4"];
+
+export const DEFAULT_QUADRANT_NAMES: QuadrantNameMap = {
+  q1: { zh: QUADRANT_BY_ID.q1.zh, en: QUADRANT_BY_ID.q1.en },
+  q2: { zh: QUADRANT_BY_ID.q2.zh, en: QUADRANT_BY_ID.q2.en },
+  q3: { zh: QUADRANT_BY_ID.q3.zh, en: QUADRANT_BY_ID.q3.en },
+  q4: { zh: QUADRANT_BY_ID.q4.zh, en: QUADRANT_BY_ID.q4.en },
+};
+
+export function normalizeNames(raw: unknown): QuadrantNameMap {
+  const out: QuadrantNameMap = {
+    q1: { ...DEFAULT_QUADRANT_NAMES.q1 },
+    q2: { ...DEFAULT_QUADRANT_NAMES.q2 },
+    q3: { ...DEFAULT_QUADRANT_NAMES.q3 },
+    q4: { ...DEFAULT_QUADRANT_NAMES.q4 },
+  };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const source = raw as Record<string, unknown>;
+  for (const id of QUADRANT_IDS) {
+    const value = source[id];
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const item = value as Record<string, unknown>;
+    for (const lang of ["zh", "en"] as const) {
+      if (typeof item[lang] !== "string") continue;
+      const name = item[lang].trim().slice(0, 30);
+      if (name) out[id][lang] = name;
+    }
+  }
+  return out;
+}
+
+export function namesFromConfig(raw: unknown): QuadrantNameMap {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return normalizeNames(null);
+  return normalizeNames((raw as Record<string, unknown>).names);
+}
 
 export interface TaskInfo {
   task: DataTask;
@@ -253,7 +299,7 @@ export function taskWritable(data: Data, task: DataTask): boolean {
   return true;
 }
 
-export function buildBadges(active: TaskInfo[], lang: Lang): Record<string, Badge> {
+export function buildBadges(active: TaskInfo[], lang: Lang, names = DEFAULT_QUADRANT_NAMES): Record<string, Badge> {
   const badges: Record<string, Badge> = {};
   for (const item of active) {
     if (!item.quadrant) {
@@ -266,8 +312,11 @@ export function buildBadges(active: TaskInfo[], lang: Lang): Record<string, Badg
       continue;
     }
     const meta = QUADRANT_BY_ID[item.quadrant];
+    const name = names[item.quadrant][lang];
+    const defaultBadge = lang === "zh" ? meta.zhBadge : meta.enBadge;
     badges[String(item.task.id)] = {
-      text: lang === "zh" ? meta.zhBadge : meta.enBadge,
+      // 宿主小标签最多 8 个字；默认英文仍使用短名，改名后按 Unicode 码点截取。
+      text: name === meta[lang] ? defaultBadge : Array.from(name).slice(0, 8).join("").trimEnd(),
       color: meta.color,
       rank: meta.rank,
       place: "title",
@@ -292,6 +341,7 @@ export function buildMarks(active: TaskInfo[], today: string, lang: Lang): Recor
   for (const [day, quadrant] of best) {
     const meta = QUADRANT_BY_ID[quadrant];
     marks[day] = {
+      // Calendar marks have a 4-character limit; keep the compact native label.
       text: lang === "zh" ? meta.zhMark : meta.enMark,
       color: meta.color,
     };
@@ -299,7 +349,7 @@ export function buildMarks(active: TaskInfo[], today: string, lang: Lang): Recor
   return marks;
 }
 
-export function analyze(data: Data, lang: Lang, state: QuadState, today = todayStr()): Analysis {
+export function analyze(data: Data, lang: Lang, state: QuadState, today = todayStr(), names = DEFAULT_QUADRANT_NAMES): Analysis {
   const folders = data.folders ?? [];
   const sharedRoots = sharedRootIds(data.shares ?? []);
   const active: TaskInfo[] = [];
@@ -352,7 +402,7 @@ export function analyze(data: Data, lang: Lang, state: QuadState, today = todayS
     today,
     active,
     folderOptions,
-    badges: buildBadges(active, lang),
+    badges: buildBadges(active, lang, names),
     marks: buildMarks(active, today, lang),
   };
 }

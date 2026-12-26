@@ -5,8 +5,8 @@
  * 都在返回结果之前做完（宿主把动作期间的改动算在这次运行里，之后做的不算）。 */
 import type { Json } from "@nexttodo/plugin";
 import {
-  QUADRANT_BY_ID,
   analyze,
+  namesFromConfig,
   isQuadrantId,
   itemsByQuadrant,
   normalizeState,
@@ -19,6 +19,7 @@ import {
   type QuadrantId,
   type QuadState,
   type TaskInfo,
+  type QuadrantNameMap,
 } from "./model";
 import {
   STORE_STATE,
@@ -39,14 +40,14 @@ type GroupKey = (typeof GROUP_KEYS)[number];
 /** 每格最多列这么多条，再多只给数量（结果 JSON 最多 100 KB）。 */
 const LIST_CAP = 60;
 
-function groupLabels(): Record<GroupKey, string> {
-  const zh = lang() === "zh";
+function groupLabels(names: QuadrantNameMap): Record<GroupKey, string> {
+  const language = lang();
   return {
-    q1: zh ? QUADRANT_BY_ID.q1.zh : QUADRANT_BY_ID.q1.en,
-    q2: zh ? QUADRANT_BY_ID.q2.zh : QUADRANT_BY_ID.q2.en,
-    q3: zh ? QUADRANT_BY_ID.q3.zh : QUADRANT_BY_ID.q3.en,
-    q4: zh ? QUADRANT_BY_ID.q4.zh : QUADRANT_BY_ID.q4.en,
-    unsorted: zh ? "待归类" : "Unsorted",
+    q1: names.q1[language],
+    q2: names.q2[language],
+    q3: names.q3[language],
+    q4: names.q4[language],
+    unsorted: language === "zh" ? "待归类" : "Unsorted",
   };
 }
 
@@ -66,8 +67,9 @@ async function handleList(args: Args): Promise<Json> {
   if (only && !(GROUP_KEYS as readonly string[]).includes(only)) {
     throw new Error(t(`没有叫「${only}」的格；可用 q1–q4 或 unsorted。`, `No group “${only}”; use q1–q4 or unsorted.`));
   }
-  const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
+  const [data, raw, cfg] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get("qd.config")]);
   const state = normalizeState(raw);
+  const names = namesFromConfig(cfg);
   const analysis = analyze(data, lang(), state, todayStr());
 
   const groups: Record<GroupKey, TaskInfo[]> = {
@@ -91,7 +93,7 @@ async function handleList(args: Args): Promise<Json> {
 
   return {
     today: analysis.today,
-    labels: groupLabels() as unknown as Json,
+    labels: groupLabels(names) as unknown as Json,
     counts: counts as unknown as Json,
     quadrants: quadrants as unknown as Json,
     ...(Object.keys(truncated).length ? { truncated: truncated as unknown as Json } : {}),
@@ -118,7 +120,7 @@ async function handleAssign(args: Args): Promise<Json> {
   }
   const target: QuadrantId | null = rawQuadrant === "none" ? null : rawQuadrant;
 
-  const [data, rawState] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
+  const [data, rawState, rawConfig] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get("qd.config")]);
   const state = normalizeState(rawState);
   const task: DataTask | undefined = (data.tasks ?? []).find((item) => String(item.id) === taskId);
   if (!task) {
@@ -148,7 +150,8 @@ async function handleAssign(args: Args): Promise<Json> {
   const synced = getSyncStatus().phase === "synced";
 
   const changed = before !== target;
-  const label = target ? groupLabels()[target] : groupLabels().unsorted;
+  const names = namesFromConfig(rawConfig);
+  const label = target ? groupLabels(names)[target] : groupLabels(names).unsorted;
   return {
     ok: true,
     task: { id: taskId, title: task.title },

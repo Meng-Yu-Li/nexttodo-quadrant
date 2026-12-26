@@ -1,19 +1,21 @@
 import "./panel.css";
 import { listHtml } from "./picker";
 import {
-  QUADRANT_BY_ID,
   normalizeState,
   quadrantOf,
   type Lang,
   type QuadState,
   type QuadrantId,
+  namesFromConfig,
+  type QuadrantNameMap,
 } from "./model";
-import { STORE_STATE, requestSync, writeQuadrant } from "./sync";
+import { STORE_CONFIG, STORE_STATE, requestSync, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const taskId = nt.context.task ? String(nt.context.task) : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
+let names: QuadrantNameMap = namesFromConfig(null);
 let hasTask = false;
 let busy = false;
 let loadError: string | null = null;
@@ -37,8 +39,9 @@ async function load() {
     return;
   }
   try {
-    const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
+    const [data, raw, cfg] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get(STORE_CONFIG)]);
     state = normalizeState(raw);
+    names = namesFromConfig(cfg);
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
     hasTask = Boolean(task);
     loadError = null;
@@ -64,7 +67,7 @@ function render() {
     return;
   }
   const current = quadrantOf(state, taskId);
-  app.innerHTML = `<div class="menu">${listHtml(current, lang)}</div>`;
+  app.innerHTML = `<div class="menu">${listHtml(current, lang, names)}</div>`;
 }
 
 async function choose(quadrant: QuadrantId) {
@@ -77,8 +80,7 @@ async function choose(quadrant: QuadrantId) {
       state = { ...state, [taskId]: quadrant };
       await requestSync();
     }
-    const meta = QUADRANT_BY_ID[quadrant];
-    const name = lang === "zh" ? meta.zh : meta.en;
+    const name = names[quadrant][lang];
     await toast(lang === "zh" ? `已移到「${name}」` : `Moved to “${name}”`);
     await nt.ui.close({ quadrant });
   } catch (err) {

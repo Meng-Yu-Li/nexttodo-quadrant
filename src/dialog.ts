@@ -4,15 +4,16 @@ import "./panel.css";
 import type { Data } from "@nexttodo/plugin";
 import { gridHtml } from "./picker";
 import {
-  QUADRANT_BY_ID,
   normalizeState,
   taskWritable,
   type DataTask,
   type Lang,
   type QuadState,
   type QuadrantId,
+  namesFromConfig,
+  type QuadrantNameMap,
 } from "./model";
-import { STORE_SKIP, STORE_STATE, requestSync, trackedStorageSet, writeQuadrant } from "./sync";
+import { STORE_CONFIG, STORE_SKIP, STORE_STATE, requestSync, trackedStorageSet, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const args = (nt.context.args && typeof nt.context.args === "object" && !Array.isArray(nt.context.args)
@@ -24,6 +25,7 @@ let title = typeof args.title === "string" ? args.title : "";
 const flash = typeof args.flash === "string" ? args.flash : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
+let names: QuadrantNameMap = namesFromConfig(null);
 let currentData: Data | null = null;
 let currentTask: DataTask | null = null;
 let loaded = false;
@@ -44,9 +46,10 @@ async function toast(message: string) {
 
 async function load() {
   try {
-    const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
+    const [data, raw, cfg] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get(STORE_CONFIG)]);
     currentData = data;
     state = normalizeState(raw);
+    names = namesFromConfig(cfg);
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
     currentTask = task ?? null;
     if (task) title = task.title;
@@ -90,7 +93,7 @@ function render() {
     ${flash ? `<div class="dlg-flash" role="status">${esc(flash)}</div>` : ""}
     <div class="dlg-task">${esc(title || t("未命名事项", "Untitled"))}</div>
     <p class="dlg-sub">${esc(t("点一格，马上归位；拿不准就暂不归类，之后在详情里还能选。", "Tap one to file it now; or leave it unsorted and choose later in its details."))}</p>
-    ${gridHtml(current, lang)}
+    ${gridHtml(current, lang, names)}
     <div class="dlg-foot"><button class="dlg-skip" type="button" id="skip-recent">${esc(t("跳过", "Skip"))}</button><button class="dlg-skip" type="button" id="skip">${esc(t("暂不归类", "Leave unsorted"))}</button></div>
   </div>`;
 }
@@ -105,8 +108,7 @@ async function choose(quadrant: QuadrantId) {
     await writeQuadrant(taskId, quadrant);
     state = { ...state, [taskId]: quadrant };
     await requestSync();
-    const meta = QUADRANT_BY_ID[quadrant];
-    const name = lang === "zh" ? meta.zh : meta.en;
+    const name = names[quadrant][lang];
     const message = lang === "zh" ? `已放进「${name}」` : `Filed under “${name}”`;
     // 把提示交给监听面板：还有下一个框时作为半透明、可点穿的浮层显示在下一个框里；
     // 没有下一个框时再退回普通 toast，保证既有提示又不遮挡选项。

@@ -10,7 +10,7 @@
   "author": {
     "name": "Meng-Yu-Li"
   },
-  "version": "1.9.7",
+  "version": "1.10.7",
   "api": "1.5",
   "categories": [
     "view",
@@ -113,6 +113,7 @@
       "file": "index.html"
     }
   ],
+  "settings": "index.html",
   "panels": [
     {
       "id": "quadrant",

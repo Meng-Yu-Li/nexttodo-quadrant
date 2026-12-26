@@ -6,13 +6,16 @@ import {
   type Lang,
   type QuadState,
   type QuadrantId,
+  namesFromConfig,
+  type QuadrantNameMap,
 } from "./model";
-import { STORE_STATE, requestSync, writeQuadrant } from "./sync";
+import { STORE_CONFIG, STORE_STATE, requestSync, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const taskId = nt.context.task ? String(nt.context.task) : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
+let names: QuadrantNameMap = namesFromConfig(null);
 let hasTask = false;
 let busy = false;
 let loadError: string | null = null;
@@ -37,8 +40,9 @@ async function load() {
     return;
   }
   try {
-    const [data, raw] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE)]);
+    const [data, raw, cfg] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get(STORE_CONFIG)]);
     state = normalizeState(raw);
+    names = namesFromConfig(cfg);
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
     hasTask = Boolean(task);
     loadError = null;
@@ -65,10 +69,10 @@ function render() {
       <div class="pick">
         <div class="pick-head">
           <span class="pick-title">${esc(t("四象限", "Quadrant"))}</span>
-          <span class="pick-now">${esc(currentLabel(current, lang))}</span>
+          <span class="pick-now">${esc(currentLabel(current, lang, names))}</span>
         </div>
         <p class="pick-sub">${esc(t("点一下，把这个事项放进哪一格。", "Tap a quadrant for this task."))}</p>
-        ${gridHtml(current, lang)}
+        ${gridHtml(current, lang, names)}
       </div>
     </nt-card>
   </div>`;

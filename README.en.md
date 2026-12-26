@@ -12,6 +12,10 @@ Sort your tasks into four Eisenhower quadrants — Important & Urgent, Important
 4. **How quadrants are decided**: A task that was never sorted is marked “Unsorted” and does not go to Q4 by default. Unsorted tasks show an “Unsorted” badge after the title, sort after Q4 under “By quadrant”, and sit in their own row at the top of the Quadrant page — drag one into a quadrant or pick one in its details to file it. Quadrants live in the plugin's own data; titles are never changed and tags on tasks are never edited or removed.
 5. **Let an AI file tasks for you**: Once NextTodo's MCP / CLI / agent skill is set up, an AI sees two actions from this plugin: `list` shows the current quadrants and unsorted tasks, and `assign` files a task into a quadrant (`q1`–`q4`, or `none` to clear it back to unsorted). For example, tell your AI “file 写周报 under Q2”. Actions run on a device with NextTodo open, the plugin enabled and unlocked, connected to the server (or local mode).
 
+## Settings
+
+Open Settings → Plugins → Quadrant to rename the four groups in Chinese and English. Names only change the displayed text; q1–q4 assignments, colours and sorting stay the same. Clearing a field restores its default name.
+
 ## Permissions
 
 - **read**: Reads tasks, folders, sharing and calendar marks to draw the board, count tasks and notice newly created tasks.

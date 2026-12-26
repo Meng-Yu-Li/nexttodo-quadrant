@@ -27,6 +27,8 @@ export type QuadrantNameMap = Record<QuadrantId, QuadrantNames>;
 
 export interface QuadConfig {
   sync: boolean;
+  widgetEnabled: boolean;
+  widgetTitles: boolean;
   names: QuadrantNameMap;
 }
 
@@ -156,6 +158,17 @@ export function normalizeNames(raw: unknown): QuadrantNameMap {
 export function namesFromConfig(raw: unknown): QuadrantNameMap {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return normalizeNames(null);
   return normalizeNames((raw as Record<string, unknown>).names);
+}
+
+export function normalizeConfig(raw: unknown): QuadConfig {
+  const cfg = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  return {
+    sync: cfg.sync !== false,
+    // 老版本只有标题偏好，不能把它当成启用小组件的授权。
+    widgetEnabled: cfg.widgetEnabled === true,
+    widgetTitles: cfg.widgetTitles !== false,
+    names: normalizeNames(cfg.names),
+  };
 }
 
 export interface TaskInfo {

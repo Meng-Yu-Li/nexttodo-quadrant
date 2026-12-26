@@ -9,11 +9,13 @@ body {
   /* 宿主从内容测量设置页高度，不能让根元素依赖初始为 0 的 iframe。 */
   height: auto;
   color: var(--nt-text);
-  font-family: var(--nt-font);
-  font-size: var(--nt-font-size);
-  line-height: var(--nt-line-height);
+  /* 宿主主题变量在切换页面时可能晚于首帧注入。回退到系统字体，避免先闪成浏览器默认衬线字体。 */
+  font-family: var(--nt-font, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-size: var(--nt-font-size, 15px);
+  line-height: var(--nt-line-height, 1.5);
   background: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
 }
 
 button {
@@ -49,6 +51,41 @@ nt-card {
 .settings-list {
   display: grid;
   gap: 10px;
+}
+
+.settings-widget {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 12px;
+}
+
+.settings-widget nt-switch {
+  margin-left: auto;
+}
+
+#widget-warning {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--nt-text-variant);
+  font-size: 0.875em;
+  line-height: 1.5;
+}
+
+label.settings-widget:has(input:enabled) {
+  cursor: pointer;
+}
+
+.settings-widget input:disabled + span {
+  color: var(--nt-text-variant);
+}
+
+.settings-widget input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--nt-primary);
 }
 
 .settings-row {

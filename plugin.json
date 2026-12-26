@@ -4,14 +4,14 @@
     "en": "Quadrant"
   },
   "description": {
-    "zh": "四象限分格待办：新建后弹窗选格、拖拽换格，标题小标签与日历标记",
-    "en": "Eisenhower quadrants: pick a quadrant after adding, drag-and-drop, badges and calendar marks"
+    "zh": "四象限分格待办，支持新建选格、拖拽换格、标题小标签、日历标记和可选桌面小组件",
+    "en": "Eisenhower quadrants with drag and drop, task badges, calendar marks and an optional home screen widget"
   },
   "author": {
     "name": "Meng-Yu-Li"
   },
-  "version": "1.10.7",
-  "api": "1.5",
+  "version": "1.11.12",
+  "api": "1.7",
   "categories": [
     "view",
     "tool"
@@ -30,6 +30,9 @@
     "read",
     "write"
   ],
+  "cards": {
+    "css": "cards.css"
+  },
   "badges": {
     "filter": true,
     "sort": {

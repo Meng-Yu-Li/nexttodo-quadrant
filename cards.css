@@ -1,0 +1,191 @@
+/* 由 NextTodo 注入卡片的 shadow root。小组件有固定高度，插件页面按内容撑开。 */
+.board {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 6px;
+  color: var(--nt-text);
+  font: 13px/1.4 var(--nt-font, sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.inbox, .cap, .refresh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.inbox {
+  flex: none;
+  min-width: 0;
+  font-size: .94em;
+}
+
+.inbox .task, .inbox .empty {
+  margin-left: 3px;
+}
+
+.count, .empty, .inbox .task {
+  color: var(--nt-text-variant);
+}
+
+.refresh {
+  justify-content: center;
+  flex: none;
+  height: 32px;
+  min-width: 32px;
+  gap: 4px;
+  margin-left: auto;
+  padding: 0 8px;
+  font-weight: 600;
+  color: var(--nt-primary);
+  background: var(--nt-surface-container);
+  border-radius: var(--nt-radius-button, 12px);
+  cursor: pointer;
+}
+
+.grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  min-height: 0;
+  gap: 6px;
+}
+
+.cell {
+  /* 放不下的整行换到右侧隐藏，避免卡片高度介于两行之间时只剩半行字。 */
+  display: flex;
+  flex-flow: column wrap;
+  align-content: flex-start;
+  column-gap: 16px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 3px 9px;
+  background: var(--nt-surface-container);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-radius: var(--nt-radius-small, 10px);
+}
+
+.q1 { --accent: var(--nt-error); }
+.q2 { --accent: var(--nt-primary); }
+.q3 { --accent: var(--nt-warn); }
+.q4 { --accent: var(--nt-outline); }
+
+.cell > * {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.cap {
+  margin-bottom: 1px;
+  font-size: .92em;
+}
+
+.cap .count {
+  margin-left: auto;
+}
+
+.pill, .task, .title, .empty {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.task {
+  display: flex;
+  align-items: center;
+}
+
+.cell .task + .task { margin-top: 2px; }
+.inbox .task { flex: 1 1 auto; }
+.done {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
+  cursor: pointer;
+  border-radius: 50%;
+  color: var(--accent, var(--nt-primary));
+}
+.done::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.done:hover { background: var(--nt-surface-container); }
+
+.pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--nt-on-primary);
+}
+
+.q3 .pill { color: var(--nt-on-warn); }
+.short { display: none; }
+
+.counts .cell { justify-content: center; }
+.counts .cap { margin: 0; }
+.counts .cap .count { font-size: 1.3em; color: var(--nt-text); }
+
+@container (min-width: 420px) {
+  .board { font-size: 15px; gap: 8px; }
+  .grid { gap: 8px; }
+  .cell { padding: 10px 12px; }
+}
+
+@container (max-width: 265px) {
+  .board { font-size: 12px; line-height: 1.4; gap: 4px; }
+  .grid { gap: 4px; }
+  .cell { padding: 5px 6px; }
+  .inbox, .cap { gap: 4px; }
+  .pill { padding: 1px 5px; }
+  .refresh { padding: 0; }
+  .refresh span { display: none; }
+}
+
+@container (max-width: 218px) {
+  .full { display: none; }
+  .short { display: inline; }
+  .inbox .task, .inbox .empty { display: none; }
+  .cell { padding-inline: 3px; }
+}
+
+@container (max-width: 135px) {
+  .cell .done { display: none; }
+}
+
+/* 手机小组件占满视口。矮屏先压缩行距，再只保留名称和数量。 */
+@media (max-height: 205px) {
+  .board { font-size: 12px; line-height: 1.3; gap: 4px; }
+  .grid { gap: 4px; }
+  .cell { padding-block: 1px; }
+  .cap { margin-bottom: 0; }
+}
+
+@media (max-height: 139px) {
+  .board { gap: 2px; }
+  .cell { justify-content: center; padding: 2px 5px; }
+  .cap { margin: 0; }
+  .cell .task, .cell .empty { display: none; }
+}
+
+@media (max-height: 105px) {
+  .inbox { display: none; }
+}
+
+@container (max-width: 124px) {
+  .board { font-size: 11px; }
+  .inbox .task, .inbox .empty { display: none; }
+  .cell { padding: 3px 2px; }
+  .cap { gap: 2px; }
+  .pill { padding: 1px 3px; }
+  .counts .cap .count { font-size: 1em; }
+}

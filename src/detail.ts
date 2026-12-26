@@ -9,7 +9,7 @@ import {
   namesFromConfig,
   type QuadrantNameMap,
 } from "./model";
-import { STORE_CONFIG, STORE_STATE, requestSync, writeQuadrant } from "./sync";
+import { STORE_CONFIG, STORE_STATE, syncAfterChange, writeQuadrant } from "./sync";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const taskId = nt.context.task ? String(nt.context.task) : "";
@@ -86,7 +86,7 @@ async function choose(quadrant: QuadrantId) {
     await writeQuadrant(taskId, quadrant);
     state = { ...state, [taskId]: quadrant };
     render();
-    await requestSync();
+    await syncAfterChange();
     const meta = currentLabel(quadrant, lang);
     await toast(lang === "zh" ? `已移到「${meta.replace(/^当前：/, "")}」` : `Moved to “${meta.replace(/^Now: /, "")}”`);
   } catch (err) {

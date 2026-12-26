@@ -17,6 +17,7 @@ import {
   type Lang,
   type QuadrantId,
   type QuadrantMeta,
+  type QuadConfig,
   type QuadState,
   type TaskInfo,
   type QuadrantNameMap,
@@ -28,8 +29,11 @@ import {
   STORE_STATE,
   getSyncStatus,
   onSyncStatus,
+  readConfig,
   requestSync,
   requestSyncSoon,
+  syncAfterChange,
+  redrawBeforeHide,
   setBeforeSyncHook,
   trackedApply,
   trackedStorageSet,
@@ -38,6 +42,7 @@ import {
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const placeSettings = nt.context.place === "settings";
+const android = /Android/i.test(navigator.userAgent);
 const zh = () => lang === "zh";
 const t = (zhText: string, enText: string) => (zh() ? zhText : enText);
 const esc = (value: unknown) =>
@@ -53,6 +58,7 @@ let folderFilter = ALL_FILTER;
 let syncOn = true;
 let names: QuadrantNameMap = namesFromConfig(null);
 let booting = true;
+let loadingFonts = false;
 let loadError: string | null = null;
 let adding: QuadrantId | null = null;
 let triageCollapsed = false;
@@ -93,7 +99,7 @@ async function loadData(initial = false) {
         const stored = normalizeState(await nt.storage.get(STORE_STATE));
         const pruned = pruneState(stored, tasks);
         state = pruned;
-        if (pruned !== stored) {
+        if (initial && pruned !== stored) {
           await saveState().catch(() => {
             stateDirty = true;
           });
@@ -122,12 +128,6 @@ async function loadData(initial = false) {
 
 /* ───────────────────────── 插件自己的两样数据 ───────────────────────── */
 
-async function readConfig() {
-  const cfg = await nt.storage.get(STORE_CONFIG);
-  const sync = !(cfg && typeof cfg === "object" && !Array.isArray(cfg) && cfg.sync === false);
-  return { sync, names: namesFromConfig(cfg) };
-}
-
 async function loadConfig() {
   try {
     const cfg = await readConfig();
@@ -138,8 +138,8 @@ async function loadConfig() {
   }
 }
 
-async function saveConfig(cfg: { sync: boolean; names: QuadrantNameMap }) {
-  await trackedStorageSet(STORE_CONFIG, { sync: cfg.sync, names: JSON.parse(JSON.stringify(cfg.names)) });
+async function saveConfig(cfg: QuadConfig) {
+  await trackedStorageSet(STORE_CONFIG, JSON.parse(JSON.stringify(cfg)));
   names = cfg.names;
   syncOn = cfg.sync;
 }
@@ -389,7 +389,7 @@ function renderTriage(items: TaskInfo[]): string {
   </section>`;
 }
 
-function renderSettingsPage() {
+function renderSettingsPage(config: QuadConfig) {
   const rows = QUADRANTS.map((meta) => {
     const { id } = meta;
     return `<label class="settings-row"><span class="settings-label"><strong>${esc(id.toUpperCase())}</strong><small>${esc(t("四象限分组名称", "Quadrant group name"))}</small></span><input class="name-input" data-name="${id}" maxlength="30" value="${esc(names[id][lang])}" aria-label="${esc(t(`${id.toUpperCase()} 名称`, `${id.toUpperCase()} name`))}" placeholder="${esc(lang === "zh" ? meta.zh : meta.en)}" /></label>`;
@@ -398,39 +398,71 @@ function renderSettingsPage() {
     <h1>${esc(t("四象限设置", "Quadrant settings"))}</h1>
     <p class="settings-help">${esc(t("修改分组名称后，待办标题旁的小标签也会更新，最多显示 8 个字。事项归类和颜色不变。", "Task badges show up to 8 characters of the new name. Assignments and colours stay unchanged."))}</p>
     <div class="settings-list">${rows}</div>
+    <div class="settings-widget">
+      <strong>${esc(t("启用桌面小组件", "Enable home screen widget"))}</strong>
+      <nt-switch id="widget-enabled" aria-label="${esc(t("启用桌面小组件", "Enable home screen widget"))}" aria-describedby="widget-warning"${config.widgetEnabled ? " checked" : ""}></nt-switch>
+    </div>
+    <small id="widget-warning">${esc(t("小组件存在同步不及时等bug，等待后续更新", "The widget has known issues, including sync delays. Fixes are pending a future update."))}</small>
+    <p class="settings-help">${esc(t("关闭并保存后，会撤下此账号的四象限卡片，停用刷新和勾选。看板、事项和归类保持不变。", "Turn off and save to remove the Quadrant card across your account and disable its buttons. Your board, tasks and assignments stay intact."))}</p>
+    <label class="settings-widget">
+      <input id="widget-titles" type="checkbox"${config.widgetTitles ? " checked" : ""}${config.widgetEnabled ? "" : " disabled"} />
+      <span>${esc(t("在小组件中显示事项标题", "Show task titles in the widget"))}</span>
+    </label>
+    <p class="settings-help">${esc(t("其他能读取插件卡片的插件也能看到这些标题。关闭后，卡片只显示分组和数量。", "Other plugins that can read cards can see these titles too. Turn this off to show only group names and counts."))}</p>
     <div class="settings-actions"><button id="save-settings" type="button">${esc(t("保存", "Save"))}</button><button id="reset-settings" class="secondary" type="button">${esc(t("恢复默认", "Restore defaults"))}</button></div>
     <p id="settings-status" class="settings-status" role="status"></p>
   </div></nt-card></div>`;
   const status = app.querySelector<HTMLElement>("#settings-status")!;
   const inputs = app.querySelectorAll<HTMLInputElement>("[data-name]");
+  const widget = app.querySelector<HTMLElement & { checked?: boolean }>("#widget-enabled")!;
+  const isEnabled = () => widget.checked ?? widget.hasAttribute("checked");
+  const showTitles = app.querySelector<HTMLInputElement>("#widget-titles")!;
+  widget.addEventListener("change", () => {
+    showTitles.disabled = !isEnabled();
+    status.textContent = t("点击保存以应用更改", "Save to apply changes");
+  });
   const controls = app.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button");
   app.querySelector("#reset-settings")!.addEventListener("click", () => {
     for (const input of inputs) input.value = DEFAULT_QUADRANT_NAMES[input.dataset.name as QuadrantId][lang];
     status.textContent = t("点击保存以恢复默认名称", "Save to restore defaults");
   });
   app.querySelector("#save-settings")!.addEventListener("click", async () => {
+    widget.inert = true;
     controls.forEach(control => control.disabled = true);
     status.textContent = t("保存中…", "Saving…");
     try {
-      // 设置弹窗和主页共用配置，只改当前语言，保留主页最新的标记开关。
+      // 保留另一种语言的名称和主页最新的标记开关。
       const cfg = await readConfig();
+      // 仅改名时不覆盖另一设备刚保存的开关和标题偏好。
+      if (isEnabled() !== config.widgetEnabled) cfg.widgetEnabled = isEnabled();
+      if (showTitles.checked !== config.widgetTitles) cfg.widgetTitles = showTitles.checked;
       for (const input of inputs) {
         const id = input.dataset.name as QuadrantId;
-        cfg.names[id][lang] = input.value.trim().slice(0, 30) || DEFAULT_QUADRANT_NAMES[id][lang];
+        if (input.value !== config.names[id][lang]) {
+          cfg.names[id][lang] = input.value.trim().slice(0, 30) || DEFAULT_QUADRANT_NAMES[id][lang];
+        }
       }
       await saveConfig(cfg);
-      if (cfg.sync) void requestSync();
+      config = cfg;
+      widget.toggleAttribute("checked", cfg.widgetEnabled);
+      showTitles.checked = cfg.widgetTitles;
+      await requestSync();
       for (const input of inputs) input.value = nameOf(input.dataset.name as QuadrantId);
-      status.textContent = t("已保存", "Saved");
+      status.textContent = cfg.widgetEnabled ? t("已保存", "Saved") : t("已保存，桌面小组件已停用", "Saved. Widget disabled.");
     } catch {
       status.textContent = t("保存失败，请重试", "Save failed. Try again.");
     } finally {
+      widget.inert = false;
       controls.forEach(control => control.disabled = false);
+      showTitles.disabled = !isEnabled();
     }
   });
 }
 
 function render() {
+  if (loadingFonts) return;
+  // 其他页面写卡、改标记都会触发 data。编辑时保留原输入节点，提交或失焦后再画最新数据。
+  if (adding && document.activeElement?.id === "add-input") return;
   clearDragState();
   if (booting && !analysis) {
     app.innerHTML = `<div class="page"><div class="loading">${esc(t("加载中…", "Loading…"))}</div></div>`;
@@ -456,7 +488,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.10.7</span></div>
+    )}</span><span class="mono">QUADRANT v1.11.12</span></div>
   </div>`;
 
   bindControls();
@@ -484,6 +516,7 @@ function bindControls() {
 
   const input = app.querySelector<HTMLInputElement>("#add-input");
   input?.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
       if (adding) void createTask(adding, input.value);
@@ -529,8 +562,7 @@ async function createTask(quadrant: QuadrantId, rawTitle: string) {
     adding = null;
     // 每一格都要明确记下来，不再有“默认 Q4”这回事。
     const saved = await persistQuadrant(id, quadrant);
-    await loadData(false);
-    await requestSync();
+    await Promise.all([loadData(false), syncAfterChange()]);
     await toast(
       saved
         ? t(`已加到「${name}」`, `Added to “${name}”`)
@@ -544,16 +576,24 @@ async function createTask(quadrant: QuadrantId, rawTitle: string) {
 async function moveTask(taskId: string, quadrant: QuadrantId) {
   if (busy) return;
   busy = true;
-  await persistQuadrant(taskId, quadrant);
+  const saved = await persistQuadrant(taskId, quadrant);
   const name = nameOf(quadrant);
   try {
-    await loadData(false);
-    setActionStatus(t(`已移到「${name}」`, `Moved to “${name}”`), 2600);
-    await requestSync();
+    await Promise.all([loadData(false), syncAfterChange()]);
+    setActionStatus(
+      saved
+        ? t(`已移到「${name}」`, `Moved to “${name}”`)
+        : t(`已移到「${name}」，象限记录稍后补存`, `Moved to “${name}”; quadrant save will retry`),
+      3200,
+    );
   } finally {
     busy = false;
   }
-  await toast(t(`已移到「${name}」`, `Moved to “${name}”`));
+  await toast(
+    saved
+      ? t(`已移到「${name}」`, `Moved to “${name}”`)
+      : t(`已移到「${name}」，象限记录稍后补存`, `Moved to “${name}”; quadrant save will retry`),
+  );
 }
 
 async function completeTask(taskId: string) {
@@ -563,8 +603,7 @@ async function completeTask(taskId: string) {
     await trackedApply([
       { op: "task.update", id: taskId, done: true, done_at: Date.now(), today: todayStr() } as PluginOp,
     ]);
-    await loadData(false);
-    await requestSync();
+    await Promise.all([loadData(false), syncAfterChange()]);
     await toast(t("已完成", "Done"));
   } catch (err) {
     await toast(err instanceof Error ? err.message : String(err));
@@ -791,11 +830,35 @@ function bindAppEvents() {
 
 /* ───────────────────────── 启动与事件 ───────────────────────── */
 
+function prepareBoardFonts() {
+  if (!android || !document.fonts?.size) return;
+  // NextTodo 在每个 Android 插件页按需读取手机字体，汉字和西文可能分属两个文件。
+  const font = `16px ${getComputedStyle(app).fontFamily}`;
+  const samples = ["四", "Q1"].filter((text) => !document.fonts.check(font, text));
+  if (!samples.length) return;
+
+  const ready = Promise.allSettled(samples.map((text) => document.fonts.load(font, text)));
+  loadingFonts = true;
+  app.innerHTML = `<div class="page" role="status" aria-label="${t("加载中…", "Loading…")}">
+    <div class="bar-row"><div class="bar-pill"></div></div>
+    <div class="board">${QUADRANTS.map(() => '<div class="quad"><nt-card></nt-card></div>').join("")}</div>
+  </div>`;
+  // 读事项和同步照常进行。超时后即使字体迟到，也不重建看板打断输入。
+  function finish() {
+    if (!loadingFonts) return;
+    loadingFonts = false;
+    window.clearTimeout(timeout);
+    if (!booting) render();
+  }
+  const timeout = window.setTimeout(finish, 500);
+  void ready.then(finish);
+}
+
 function scheduleReload() {
   if (reloadTimer !== undefined) window.clearTimeout(reloadTimer);
   reloadTimer = window.setTimeout(() => {
     reloadTimer = undefined;
-    void loadConfig().then(() => loadData(false)).then(() => requestSyncSoon(350));
+    void loadConfig().then(() => loadData(false));
   }, 220);
 }
 
@@ -813,13 +876,15 @@ async function boot() {
   if (placeSettings) {
     app.textContent = t("加载中…", "Loading…");
     try {
-      names = (await readConfig()).names;
-      renderSettingsPage();
+      const cfg = await readConfig();
+      names = cfg.names;
+      renderSettingsPage(cfg);
     } catch {
       app.textContent = t("设置读取失败，请重新打开设置。", "Could not load settings. Please reopen them.");
     }
     return;
   }
+  prepareBoardFonts();
   bindAppEvents();
   bindDrag();
   render();
@@ -828,44 +893,33 @@ async function boot() {
     if (stateDirty) await saveState();
   });
   onSyncStatus(() => refreshStatusNode());
+  // 先交卡片，不让逐项格式化截止日期占用退到桌面前的绘制时间。
+  void requestSync({ redraw: android });
   await loadConfig();
   await loadState();
-  await loadData(true);
+  await loadData();
   nt.on("data", scheduleReload);
+  // 小组件、后台或另一帧改事项时，宿主不一定同时给当前页面发 data。
+  // 这些事件带来的数据变更也要让看板立即重读，避免页面与卡片各自停在旧快照。
+  nt.on("task.created", scheduleReload);
+  nt.on("task.completed", scheduleReload);
+  nt.on("task.updated", scheduleReload);
+  nt.on("task.deleted", scheduleReload);
+  nt.on("changed", scheduleReload);
   nt.on("context", () => {
     void updateContext();
   });
-  // 详情面板、菜单或 AI 动作在别的 iframe 里改了格子：这里轮询插件存储，发现变化就重画，避免一直停在旧象限。
-  setInterval(async () => {
-    if (busy || booting || stateDirty) return;
-    try {
-      const stored = normalizeState(await nt.storage.get(STORE_STATE));
-      const alive = new Set((analysis?.active ?? []).map((entry) => String(entry.task.id)));
-      const expected: QuadState = {};
-      for (const [id, quadrant] of Object.entries(stored)) {
-        if (alive.has(id)) expected[id] = quadrant;
-      }
-      const same =
-        Object.keys(expected).length === Object.keys(state).length &&
-        Object.entries(expected).every(([id, quadrant]) => state[id] === quadrant);
-      if (!same) {
-        state = expected;
-        await loadData(false);
-      }
-    } catch {
-      /* 轮询失败等下一轮 */
-    }
-  }, 5_000);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
+    if (document.hidden) {
+      redrawBeforeHide();
+    } else {
       scheduleReload();
-      void requestSync();
+      void requestSync({ redraw: android });
     }
   });
   window.addEventListener("online", () => {
     void requestSync();
   });
-  void requestSync();
 }
 
 void boot();

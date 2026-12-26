@@ -8,14 +8,16 @@
 - `npm run dev`：`nexttodo-plugin dev`，默认 `http://127.0.0.1:5174`，给 NextTodo 开发者模式连
 - `npm run build`：`tsc && nexttodo-plugin build`，产出 `dist/plugin.zip`
 - `npm run check -- --strict`：按官方规范检查
+- `npm test` 构建后运行 `tests/card.mjs`，用内存中的宿主接口验证打包后的后台与页面脚本。模拟卡片已保存但桌面绘制中断，检查补画、快速退回桌面、失败重试和普通对账去重。同时验证 Android 首屏字体分开加载、部分失败和超时后到达的情况。
 
 ## 代码结构
 
 | 文件 | 作用 |
 | --- | --- |
 | `src/model.ts` | 纯数据层：四格常量、qd.state 规范化/清理、只读判断、星标/日历标记计算、「待归类」 |
-| `src/sync.ts` | 与 NextTodo 本体对账：批量写 badges / marks、单飞+防抖+退避、写入预算、`writeQuadrant` |
-| `src/background.ts` | 后台常驻：注册 agent 动作，60 秒兜底对账，监听 changed / task.* / context |
+| `src/sync.ts` | 与 NextTodo 本体对账，批量写 badges / marks，按需发布卡片，管理写入预算、退避和 `writeQuadrant` |
+| `src/card.ts` / `cards.css` | 生成小组件的四格布局和读屏摘要，按卡片宽度和手机视口高度调整显示 |
+| `src/background.ts` | 后台常驻：注册 agent 动作，每分钟兜底对账，监听 changed / task.* / context |
 | `src/actions.ts` | agent 动作（`nt.actions.handle`）：`list` 只读看当前分格，`assign` 给事项设格或清回待归类 |
 | `src/main.ts` | 四象限插件页（待归类区、四格看板、拖拽换格、页内新建、文件夹筛选、同步开关） |
 | `src/detail.ts` | 事项详情面板（`panels at: detail`）：四格点选 |
@@ -25,13 +27,14 @@
 | `src/picker.ts` / `src/panel.css` | 详情面板、菜单弹窗、选格对话框共用的小组件与样式 |
 | `src/style.css` | 主页面样式 |
 
-## 扩展点（接口 1.5）
+## 扩展点（接口 1.7）
 
 - `pages`: `quadrant` → `index.html`
 - `panels`: `quadrant` at `detail` → `detail.html`；`watch-next` at `next`、`watch-folder` at `folder` → `watch.html`（隐形，高度 0）
 - `menus`: `set-quadrant` on `task` → `menu.html`（弹窗）
 - `dialogs`: `assign` → `dialog.html`
 - `background`: `background.html`
+- `cards` 使用 `cards.css`，仅在用户启用小组件后发布名为 `quadrant` 的卡片。后台响应 `card.action` 的 `refresh`、`done:…` 操作和 `card.refresh` 事件。
 - `badges`: `filter: true`、`sort`
 - `agent`: `about`（中英各 ≤500 字）+ `actions`：`list`（只读，`changes: false`，可带 `quadrant` 只看一格）、`assign`（`task_id` + `quadrant`：`q1`–`q4` 或 `none` 清回待归类）
 - 权限：`read`、`write`（1.7.0 起去掉 `ai`；`agent.actions` 不需要 `ai` 权限，1.8.0 加回 agent 动作）
@@ -39,7 +42,7 @@
 ## 数据
 
 - `qd.state`：`{ [taskId]: "q1" | "q2" | "q3" | "q4" }`；没有记录就是「待归类」（不再视为 `q4`），标题后小标签显示「待归类」（中性色，rank 5，排在四格之后），日历标记跳过，四象限页顶部单独列出。页面、详情面板、选格对话框、后台读写前都先 `nt.storage.get` 再合并写回。
-- `qd.config`：`{ sync: boolean, names: { q1..q4: { zh, en } } }`，默认 `sync: true` 与内置四象限名称。设置页可自定义四个分组名称；q1–q4 ID、颜色和排序不变。`sync` 只控制星标与日历标记。
+- `qd.config` 保存 `sync`、`widgetEnabled`、`widgetTitles` 和四组中英文名称 `names`。只有 `widgetEnabled === true` 才启用小组件。旧配置缺少该字段时按关闭处理，无需改写存储。`sync` 只控制星标与日历标记，`widgetTitles` 控制卡片和读屏摘要是否包含事项标题，这两个偏好默认开启。改名保留 q1–q4 ID、颜色和排序。
 - `qd.prompted`：`{ [taskId]: number }`，已经弹过选格框的事项，避免重复打扰；监听面板启动时清掉已不在的事项。
 - `qd.skip`：点击「跳过」的时刻（毫秒）。创建时间（`created_at`，缺失时退回 `updated_at`）在点击时刻之前的待归类事项都不再弹选格框，保持待归类；点击之后新建的照常询问。
 - 1.8.1 起不再读取或取下任何指令标签（`#Q1`、`#重要不紧急` 等都只是普通标签）；也不再回填 Q4（不写 `qd.meta`），没记录的事项就是「待归类」。
@@ -49,11 +52,19 @@
 
 `task.created` 只由本机界面改动触发；AI/agent、别的设备或共享成员带来的事项不发 `task.created`，改走 `changed`（`Changed.tasks` 是事项 id 列表，带 `by: user | agent | member`），监听面板两个事件都接。本插件自己做的新建不触发。流程：等 500ms（让页内新建或 AI 分格先写完 `qd.state`）→ 重读 `qd.state`、`qd.prompted`、`qd.skip` 和最新数据 → 有格子、已问过、已完成/放弃、在跳过窗口内的都跳过 → 记入 `qd.prompted` → `nt.ui.dialog("assign", { title, args: { task, title } })` → 对话框里点格就写 `qd.state`、对账、`nt.ui.close({ quadrant })`；点「暂不归类」或关掉就 `nt.ui.close(null)`；点「跳过」写 `qd.skip = Date.now()` 并 `nt.ui.close({ skipped: true })`，队列里其它待归类事项在弹出前会再次检查（含事项是否已被删除/完成），直接略过；对话框打开时若发现事项已不存在或已完成也会立刻自动关闭，不显示“已经不在”的提示。顶部状态栏第二行固定显示写入频率提示。
 
+## 小组件
+
+- `publishCard()` 在排队和读卡后重读设置。关闭时只在 `quadrant` 已发布的情况下用 `nt.cards.set("quadrant", null)` 撤卡，取消补画，保留事项、配置和归类。旧卡片的 `card.action` 和 `card.refresh` 无法完成事项或重新发布卡片。当前卡片是从看板生成的展示数据，恢复时从最新数据重新生成。
+- `readBoard()` 在一次对账中只读一次事项、归类和配置。标题小标签、日历标记和卡片共用 `analyze()` 返回的结果。卡片写入和标记写入可以各自成功，互不依赖。
+- `publishCard()` 按请求顺序处理同一实例的卡片，普通对账只写有变化的内容。后台的 `card.action` 和 `card.refresh` 都返回 `refreshCard()` 的完整 Promise，手机临时启动的后台可以等到写卡结束。
+- Android 可能已保存最新卡片，桌面仍停在旧图。宿主[按内容判断是否重画](https://github.com/JunieXD/NextTodo/blob/v1.5.1342/apps/android/app/src/main/java/cn/juniexd/nexttodo/widget/CardWidget.kt#L216-L222)，[按 HTML、尺寸等复用图片](https://github.com/JunieXD/NextTodo/blob/v1.5.1342/apps/android/app/src/main/java/cn/juniexd/nexttodo/widget/CardPicture.kt#L60-L81)。打开或恢复 Android 看板、点击「刷新」及收到宿主刷新事件时，已有卡片时，`cardUpdate()` 递增根元素的 `qd-redraw-N` 类名。普通对账忽略该标记，避免自身写入触发回写。成功写入才清除补画请求。插件无法确认桌面最终是否绘制完成。
+- 卡片预览待归类第一条和每格前三条，标题按长度截断并转义。按接口 1.7 限制，HTML 最多 16 KiB，CSS 最多 8 KiB，读屏文本最多 200 个字符。关闭标题时从源数据生成纯计数卡片，HTML 和读屏文本都不包含事项标题。
+
 ## 写入与限流
 
 - 宿主硬上限 60 次写入/分钟/插件/设备；本实例软上限 48 次，留余量给页内新建、拖拽、详情点选、弹窗选格。
 - 对账单飞、350–400ms 防抖；`too_fast` 首次退避约 61–65 秒，连续限流拉长至最多 5 分钟；`forbidden`/`invalid`/`unsupported` 不重试并显示错误。
-- 后台定时器 60 秒，页面/后台均监听 `visibilitychange`、`online`；后台收不到 `data` 事件，由 `changed` / `task.*` / `context` 触发。
+- 后台每分钟检查一次。页面通过 data 重读配置和事项，不在该事件中写卡或清理存储。页面和后台均监听 `visibilitychange`、`online`；后台收不到 `data` 事件，由 `changed` / `task.*` / `context` 触发。
 
 ## 测试建议
 
@@ -66,7 +77,40 @@
 7. 升级验证：从 1.8.1 升到 1.8.2，已有 `qd.state` 记录不变；全新安装时没有记录的事项全部显示为「待归类」，带 `#Q1`、「重要」「紧急」等标签也不会自动归格，不写 `qd.meta`、不回填 Q4。
 8. agent 动作：`plugin_run`（或 `nexttodo plugin-run`）调用 `list`，应返回四格与待归类的数量、事项；调用 `assign`（`task_id` + `quadrant`），事项归位、小标签与日历标记更新，返回 `ok: true` 与 `quadrant`；`quadrant: "none"` 清回待归类；找不到事项、已完成、只读共享文件夹里的应报错说明原因。没有设备在线时会报「请用户打开 NextTodo 后再试」。
 
+9. 在设置中开启「启用桌面小组件」并保存，再添加「插件卡片 → 四象限」，检查数量、标题、空态与「刷新」。改名、拖动、完成事项后核对卡片。关闭「标记」后再切换「在小组件中显示事项标题」，确认计数正常更新，且隐藏时卡片与读屏摘要都没有标题。
+10. 在 Android 上退出前台后点击「刷新」，检查后台处理完成后小组件的显示。在电脑上分别检查菜单栏小窗和桌面小组件。
+11. 在 Android 上勾选完成后立即回桌面，不调整组件尺寸。若仍显示原事项，分别测试点「刷新」、点卡片进入四象限再返回桌面。保持事项不变再等一个后台周期，确认没有重复写卡。
+
+12. 在 Android 小组件上点事项圆圈，核对归类和待归类计数、后续事项补位、只读项、重复项连点、点击文字跳转及窄屏裁剪。
+13. 在 Android 上选用与 WebView 默认字体明显不同的手机字体，从「接下来」和文件夹反复切到四象限。检查筛选栏、象限名、事项标题和数字首次显示时的字形。切回默认字体再测，确认字体已就绪时不额外等待。
+
 ## 更新记录
+
+- **1.11.12** 桌面小组件默认关闭，保留已有归类和标题偏好。设置页在「启用桌面小组件」下方增加中英文同步延迟提示。已在 Android 真机核对停用状态和提示。手动启用后，部分小米桌面仍可能显示旧图，详见[复现记录](./ANDROID-WIDGET.md)。
+
+- **1.11.11（测试版）** 小组件独立开关默认关闭，保留旧版标题显示偏好。停用时撤下已发布卡片，拦截旧按钮和排队的刷新。保留四格布局、原有标记同步和看板功能。启用后仍须留意[小米桌面旧图问题](./ANDROID-WIDGET.md)。
+
+- **1.11.10（测试版）** 撤回 1.11.8–9 的纯文字过渡。每次写卡都交完整的四格 HTML。Android 事项变更先比较内容，连续通知共用同一实例的一个 5 秒补画定时器。若退到桌面时提前补画，取消该定时器。用户点刷新或收到宿主刷新仍会强制换图。写入预算计算包含进行中的调用，额度用尽后由对账退避重试。
+- 看板用数据事件重读其他页面的归类，删除每 5 秒检查存储的循环。编辑期间保留输入节点和焦点，输入法选词的回车不会提交。后台按[开发指南](https://github.com/JunieXD/NextTodo/blob/v1.5.1342/apps/site/guide/plugins.md#常见的坑)每分钟对账。测试覆盖重复事件、提前补画、输入框保护、同一分钟 48 次并发额度边界、跨窗口重试和空闲去重。
+- 小米桌面可能已换按钮却仍显示旧图。参见[真机复现记录](./ANDROID-WIDGET.md)。插件无法读取桌面最终显示的像素或控制原生视图复用。
+
+- **1.11.9（实验已撤回）** 将 1.11.8 的纯文字中间态扩展到所有主动强制重绘，包括新建、修改、归类、完成、桌面刷新和宿主 `card.refresh`。每次强制重绘最多增加一次卡片写入，仍受实例 48 次/分钟软上限保护。普通空闲对账继续去重，不会重复写卡。小米 Android 真机需要以屏幕像素复核，不能只看 `RemoteViews` 日志。
+
+- **1.11.8（实验已撤回）** 实验性修复 Android 桌面复用旧卡片位图的问题。用户明确点卡片「刷新」或宿主发出 `card.refresh` 时，先发布一次不含 `html` 的纯文字卡片，等待 1.2 秒后再发布带新 `qd-redraw-N` 的完整卡片，尝试让桌面先切换布局再替换图片。普通后台对账和事项变更不启用此中间态，避免增加写入次数。该方案仍需在小米 Android 真机以屏幕像素验证，失败时应撤回，不得据日志认定成功。
+
+- **1.11.7** 小组件勾选普通事项时省略 `occurrence`。插件消息会保留值为 `undefined` 的属性，宿主校验 `task.update` 时不能接受这种值。重复事项仍提交截止日期和完成次数，以免连点完成下一期。`tests/card.mjs` 同时核对这两种请求。
+
+- **1.11.6** Android 收到事项变更、调整归类或点击刷新后立即请求重绘，同一入口的连续操作只在最后一次操作 5 秒后补画一次。等待期间退到桌面会提前追加请求。后台每 30 秒对账，空闲时相同卡片不重写。系统冻结插件时，定时器可能推迟或无法执行。
+
+- **1.11.5** Android 看板启动时并行读取事项和[手机字体](https://github.com/JunieXD/NextTodo/blob/v1.5.1342/docs/android.md#跟随系统的字体)。仅在当前字体尚未就绪时先显示四格占位，等汉字和西文字体就绪再显示文字。等待上限为 500 毫秒，超时后允许浏览器使用备用字体，迟到的字体不会触发看板重建。
+
+- **1.11.4** 修复 Android 小组件点「刷新」时，后台并发对账可能提前消耗补画请求，导致桌面继续显示旧图片直到调整尺寸。显式刷新现在总会带独立的重绘标记；事项变更事件也会让已打开的四象限页面重读数据。
+
+- **1.11.3** 桌面小组件可直接勾选事项。后台重新读取预览与共享权限，用事项 ID、重复日期和完成次数核对点击。勾选后先回读卡片，再同步标记。
+
+- **1.11.2** 处理 Android 小组件需要调整尺寸才更新的问题。打开或恢复看板、点击刷新时主动请求重绘。补听 `task.completed`，退到后台时立即处理正在等待防抖的变更。看板新建、拖动、完成事项后同步更新卡片和页面。
+
+- **1.11.1** 升级插件接口与 SDK 至 1.7，加入四象限小组件、后台刷新事件和控制卡片标题显示的设置。保留 1.10.7 的看板、设置入口与自定义名称。
 
 - **1.10.7**：新增四象限设置页（`settings` 指向 `index.html`，`nt.context.place === "settings"` 时渲染）：可分别修改当前语言下四个分组的名称，清空或「恢复默认」会还原内置名称；名称同步用于看板标题、事项标题旁的小标签（改过的名称按 Unicode 码点最多 8 个字，默认名仍用内置短名）、详情面板、⋯ 菜单、选格对话框和 agent `list` 的分组标签；q1–q4 的 ID、颜色与排序不变。设置页与主页共用 `qd.config`，保存时只合并当前语言并保留主页的同步开关。根元素改为 `height: auto` 修复宿主按内容测量设置页高度时撑不开的问题，入口脚本改为相对路径 `./src/main.ts`。
 - **1.9.7**：修复待归类区块被看板反压塌缩的问题——`.triage` / `.triage-body` 由可收缩（`flex:0 1 auto`）改为不收缩（`flex:0 0 auto`）：归类事项减少时卡片高度只跟随内容，不再被 `flex:1` 的看板逐步挤扁；收起态标题栏完整保留，不再只剩一条窄条。

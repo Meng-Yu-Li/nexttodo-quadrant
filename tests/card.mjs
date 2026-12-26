@@ -1,0 +1,587 @@
+// 用构建后的后台入口和内存中的宿主接口测试，不访问用户账号。
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const dist = (file) => readFileSync(new URL("../dist/plugin/" + file, import.meta.url), "utf8");
+const manifest = JSON.parse(dist("plugin.json"));
+assert.equal(manifest.api, "1.7");
+assert.equal(manifest.cards.css, "cards.css");
+assert.ok(Buffer.byteLength(dist(manifest.cards.css)) <= 8192);
+const script = file => dist(file).match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+const code = script(manifest.background);
+
+const events = {}, actions = {}, tasks = [], state = {}, applied = [], shares = [];
+const config = { sync: false, widgetEnabled: true, names: { q1: { zh: "马上处理" } } };
+function add(title, quadrant, date, status = "ready") {
+  const number = tasks.length + 1;
+  const id = String(number);
+  tasks.push({ title, number, id, status, due: date && { date } });
+  if (quadrant) state[id] = quadrant;
+}
+add("整理资料", "q1");
+add("准备评审", "q1", "2026-12-30");
+add("提交设计稿", "q1", "2026-12-29");
+add("确认交付时间", "q1", "2026-12-30");
+add("预约体检", "q2", null, "paused");
+add("回复邮件", "q3", null, "waiting");
+add("已完成", "q4", null, "done");
+add("已放弃", "q4", null, "dropped");
+add("阅读 <笔记> & 整理书架");
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+let tick, card, reads = 0, writes = 0, failCard = false, failMarks = false;
+// 模拟 Android 已保存卡片，绘制却被系统中断。重复提交相同的 HTML 不会生成新图。
+let displayed, interruptDraw = false;
+const badges = {}, marks = {};
+const nt = {
+  context: { language: "zh", place: "background" },
+  on: (event, listener) => events[event] = listener,
+  actions: { handle: (id, listener) => actions[id] = listener },
+  data: async () => {
+    reads++;
+    return structuredClone({ tasks, shares, user: { id: "me" } });
+  },
+  apply: async ([op]) => {
+    assert.equal(op.op, "task.update");
+    assert.equal(op.done, true);
+    assert.match(op.today, /^\d{4}-\d\d-\d\d$/);
+    applied.push(op.id);
+    const task = tasks.find(t => t.id === op.id);
+    if (task.due?.repeat) {
+      assert.deepEqual(structuredClone(op.occurrence), { due: task.due.date, completions: 0 });
+      task.completions = { count: 1, last: op.today };
+    } else {
+      assert.ok(!Object.hasOwn(op, "occurrence"), "普通事项不能向宿主提交 occurrence: undefined");
+      task.status = "done";
+    }
+  },
+  storage: {
+    get: async key => structuredClone(key === "qd.config" ? config : state),
+    set: async (key, next) => {
+      assert.equal(key, "qd.state");
+      for (const id of Object.keys(state)) delete state[id];
+      Object.assign(state, next);
+    },
+  },
+  badges: {
+    list: async () => Object.entries(badges).map(([task, badge]) => ({ task, badge })),
+    set: async batch => Object.assign(badges, batch),
+  },
+  marks: {
+    list: async () => {
+      if (failMarks) throw { code: "unsupported" };
+      return Object.entries(marks).map(([day, mark]) => ({ day, mark }));
+    },
+    set: async batch => Object.assign(marks, batch),
+  },
+  cards: {
+    list: async () => card ? [{ name: "quadrant", card }] : [],
+    set: async (name, value) => {
+      assert.equal(name, "quadrant");
+      if (failCard) throw new Error("simulated card error");
+      await flush(); // 事件必须等到异步写入完成
+      if (!interruptDraw && value.html !== card?.html) displayed = value.html;
+      assert.equal(typeof value.html, "string", "每次写卡都必须携带完整 HTML");
+      card = value;
+      writes++;
+    },
+  },
+};
+
+const backgroundListeners = {};
+const redraws = new Set();
+function fireRedraw() {
+  assert.equal(redraws.size, 1);
+  const [cb] = redraws;
+  redraws.clear();
+  cb();
+}
+const dom = { hidden: false, addEventListener: (event, cb) => backgroundListeners[event] = cb };
+const warnings = [];
+const android = { userAgent: "Mozilla/5.0 (Linux; Android 15; wv)" };
+vm.runInNewContext(code, {
+  nt, window: dom, document: dom, navigator: android, console: { warn: (...args) => warnings.push(args) },
+  setInterval(cb, ms) { assert.equal(ms, 60_000); tick = cb; },
+  setTimeout(cb, ms) {
+    if (ms !== 5_000) return setImmediate(cb);
+    redraws.add(cb);
+    return cb;
+  },
+  clearTimeout(id) { if (!redraws.delete(id)) clearImmediate(id); },
+});
+async function settle() {
+  for (let n = 0; n < 4; n++) await flush();
+}
+function openPage(navigator, overrides = {}) {
+  const listeners = {};
+  const page = {
+    hidden: false, documentElement: { classList: { remove() {} } },
+    addEventListener: (event, cb) => listeners[event] = cb,
+    querySelector: selector => selector === "#app" ? page : null,
+    querySelectorAll: () => [], setTimeout: setImmediate, clearTimeout: clearImmediate,
+    ...overrides,
+  };
+  page.body = page;
+  vm.runInNewContext(script(manifest.pages[0].file), {
+    nt: {
+      ...nt, context: { ...nt.context, place: "page" },
+      on: (event, cb) => listeners[event] = cb,
+    },
+    navigator, document: page, window: page, console,
+    getComputedStyle: () => ({ fontFamily: '"Chosen 0", "Chosen 1", sans-serif' }),
+    setInterval: page.setInterval ?? (() => {}), setTimeout: setImmediate, clearTimeout: clearImmediate,
+  });
+  return { page, listeners };
+}
+const refresh = () => events["card.action"]({ card: "quadrant", action: "refresh" });
+await refresh(); // 冷启动时，事件和首次对账并发
+assert.equal(writes, 1);
+assert.equal(card.title, "四象限");
+assert.equal((card.html.match(/class="pill"/g) || []).length, 4);
+assert.match(card.html, /data-action="refresh"/);
+assert.match(card.html, /马上处理.*提交设计稿.*准备评审.*确认交付时间.*预约体检.*回复邮件.*暂无事项/s);
+assert.match(card.html, /阅读 &lt;笔记&gt; &amp; 整理书架/);
+assert.doesNotMatch(card.html, /整理资料|已完成|已放弃/);
+assert.match(card.text, /待归类 \(1\).*马上处理 \(4\).*不重要不紧急 \(0\)/s);
+assert.deepEqual(badges, {});
+assert.deepEqual(marks, {});
+tick();
+await settle();
+assert.equal(writes, 1);
+
+tasks[2].status = "done";
+await events["card.action"]({ card: "other", action: "refresh" });
+await events["card.action"]({ card: "quadrant", action: "unknown" });
+assert.equal(writes, 1);
+await refresh();
+assert.equal(writes, 2);
+assert.doesNotMatch(card.html, /提交设计稿/);
+assert.match(card.html, /整理资料/);
+tasks[0].title = "修订方案";
+await events["card.refresh"]();
+assert.match(card.html, /修订方案/);
+assert.match(card.html, /qd-redraw-\d+/, "explicit refresh must force a new Android picture even when card content changed");
+tasks[0].title = "归档方案";
+events["task.updated"]();
+await settle();
+assert.match(card.html, /归档方案/);
+const afterEdit = writes;
+await events.changed({ tasks: ["1"] });
+await events["task.updated"]();
+assert.equal(writes, afterEdit, "同一编辑的多条通知不能重复写卡");
+assert.equal(redraws.size, 1, "同一实例的连续通知共享最后一个补画定时器");
+
+// 模拟绘图中断。这里只能验证重新提交了卡片，真机桌面是否换图需另测。
+interruptDraw = true;
+tasks[1].status = "done";
+const beforeExit = reads;
+const writesAtExit = writes;
+events["task.completed"](tasks[1]);
+assert.equal(reads, beforeExit + 1, "Android 收到变更立即读取");
+dom.hidden = true;
+backgroundListeners.visibilitychange();
+await settle();
+assert.equal(reads, beforeExit + 2, "快速退回桌面追加一次对账");
+assert.equal(writes, writesAtExit + 2, "变更和提前补画各一次");
+assert.equal(redraws.size, 0, "提前补画后不能再留下定时补画");
+assert.doesNotMatch(card.html, /准备评审/);
+assert.match(displayed, /准备评审/);
+interruptDraw = false;
+dom.hidden = false;
+backgroundListeners.visibilitychange();
+const latest = card;
+const { page, listeners } = openPage(android);
+await settle();
+assert.equal(displayed, card.html);
+assert.doesNotMatch(displayed, /准备评审/);
+assert.equal(card.text, latest.text);
+assert.notEqual(card.html, latest.html);
+const afterOpen = writes;
+listeners.data();
+tick();
+openPage({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+await settle();
+assert.equal(writes, afterOpen, "普通对账、桌面页面和自身 data 事件不得回写重绘标记");
+
+page.hidden = true;
+listeners.visibilitychange();
+await settle();
+assert.equal(writes, afterOpen);
+page.hidden = false;
+listeners.visibilitychange();
+await settle();
+assert.equal(writes, afterOpen + 1);
+// 第一次交图被打断后，连点刷新只保留最后一次补画，补画自身不会再安排定时器。
+interruptDraw = true;
+await refresh();
+await refresh();
+assert.notEqual(displayed, card.html);
+interruptDraw = false;
+const beforeRepair = writes;
+fireRedraw();
+await settle();
+assert.equal(writes, beforeRepair + 1);
+assert.equal(displayed, card.html);
+assert.equal(redraws.size, 0);
+tick();
+await settle();
+assert.equal(writes, beforeRepair + 1, "空闲对账不重写相同卡片");
+const beforeTap = card.html;
+await refresh();
+assert.notEqual(card.html, beforeTap);
+const beforeHostRefresh = card.html;
+await events["card.refresh"]();
+assert.notEqual(card.html, beforeHostRefresh);
+assert.equal(card.text, latest.text);
+tick();
+await settle();
+assert.equal(writes, beforeRepair + 3);
+
+// 一次写入失败不应丢掉待补画请求。再次对账成功后仍要恢复正常去重。
+failCard = true;
+await assert.rejects(refresh(), /simulated card error/);
+failCard = false;
+tick();
+await settle();
+assert.equal(writes, beforeRepair + 4);
+tick();
+await settle();
+assert.equal(writes, beforeRepair + 4);
+
+tasks[1].status = "ready";
+await actions.assign({ task_id: "9", quadrant: "q4" });
+assert.match(card.text, /待归类 \(0\).*不重要不紧急 \(1\)/s);
+
+config.widgetTitles = false;
+events.changed({ tasks: [] });
+await settle();
+await refresh();
+assert.doesNotMatch(JSON.stringify(card), /归档方案|阅读|整理书架|回复邮件|预约体检/);
+assert.match(card.text, /马上处理 \(3\)/);
+assert.doesNotMatch(card.html, /data-action="done:/);
+const tap = action => events["card.action"]({ card: "quadrant", action });
+await tap("done:1");
+assert.deepEqual(applied, []);
+config.widgetTitles = true;
+nt.context.language = "en";
+events.context();
+await settle();
+assert.equal(card.title, "Quadrant");
+assert.match(card.html, /Unsorted.*Refresh.*Q1 · Now.*归档方案/s);
+
+// 某一种展示接口不可用时，其他展示仍能更新。
+failCard = true;
+config.sync = true;
+nt.context.language = "zh";
+const now = new Date();
+const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(v => String(v).padStart(2, "0")).join("-");
+tasks[0].due = { date: today };
+tick();
+await settle();
+assert.equal(badges["1"].text, "马上处理");
+assert.equal(marks[today].text, "必办");
+assert.equal(warnings.length, 1);
+failCard = false;
+failMarks = true;
+tick();
+await settle();
+assert.equal(card.title, "四象限");
+assert.match(card.html, /马上处理/);
+
+tasks.length = 0;
+for (const id of Object.keys(state)) delete state[id];
+await refresh();
+assert.equal((card.text.match(/\(0\)/g) || []).length, 5);
+failMarks = false;
+config.sync = false;
+add('确认 "交付" & <资料>', "q1");
+add("只读事项", "q2");
+tasks[1].folder_id = "shared";
+shares.push({ folder_id: "shared", viewers: ["me"] });
+add("每天阅读", "q3", today);
+tasks[2].due.repeat = { every: 1 };
+add("收件箱");
+await refresh();
+assert.match(card.html, /aria-label="完成 确认 &quot;交付&quot; &amp; &lt;资料&gt;"/);
+assert.doesNotMatch(card.html, /data-action="done:2"/);
+await tap("done:2");
+await tap("done:missing");
+await events["card.action"]({ card: "other", action: "done:1" });
+assert.deepEqual(applied, []);
+await Promise.all([tap("done:1"), tap("done:1")]);
+assert.deepEqual(applied, ["1"]);
+assert.doesNotMatch(card.html, /交付/);
+assert.match(card.text, /马上处理 \(0\)/);
+await tap("done:1");
+await tap("done:4");
+assert.match(card.text, /待归类 \(0\)/);
+const repeat = card.html.match(/data-action="(done:3:[^"]+)"/)[1];
+await tap(repeat);
+await tap(repeat);
+assert.deepEqual(applied, ["1", "4", "3"]);
+assert.ok(!card.html.includes(repeat));
+assert.match(card.html, /每天阅读/);
+tasks.length = 0;
+for (const id of Object.keys(state)) delete state[id];
+for (const q of ["q1", "q2", "q3", "q4", null]) {
+  if (q) config.names[q] = { zh: "&".repeat(30) };
+  for (let i = 0; i < 5; i++) add("&".repeat(94) + "🚀<span data-action='bad'>".repeat(80), q);
+}
+await refresh();
+await refresh(); // 最长标题加上重绘标记仍需满足体积限制
+assert.ok(Buffer.byteLength(card.html) <= 16384);
+assert.ok(card.text.length <= 200);
+assert.equal(card.text.split("\n").length, 5);
+assert.ok(card.html.isWellFormed() && card.text.isWellFormed());
+assert.equal((card.html.match(/data-action=/g) || []).length, 14);
+console.log("PASS packaged widget, direct completion, read-only tasks, repeated taps, recurring tasks, Android redraw, quick exit, refresh retry, deduplication, ordering, counts, privacy, languages, sync, limits");
+
+// 编辑期间的 data 只更新内存，不得重建输入节点、反向写卡或重复轮询。
+{
+  const draft = openPage({ userAgent: "Windows" }, {
+    setInterval() { assert.fail("看板不应轮询归类"); },
+  });
+  await settle();
+  draft.listeners.click({ target: { closest: selector => selector === "[data-add]" ? { dataset: { add: "q3" } } : null } });
+  assert.match(draft.page.innerHTML, /id="add-input"/);
+  draft.page.activeElement = { id: "add-input" };
+  draft.page.innerHTML = "editing";
+  const count = writes;
+  const originalTitle = tasks[0].title;
+  tasks[0].title = "收到其他界面的编辑";
+  draft.listeners.data();
+  await settle();
+  assert.equal(draft.page.innerHTML, "editing");
+  assert.equal(writes, count);
+  draft.page.activeElement = null;
+  draft.listeners.data();
+  await settle();
+  assert.match(draft.page.innerHTML, /收到其他界面的编辑/);
+  assert.equal(writes, count, "仅 data 事件不得写卡");
+  tasks[0].title = originalTitle;
+}
+
+// Android 的汉字和西文可能分开加载。先让数据返回，确认期间没有用备用字形绘制标题。
+const han = Promise.withResolvers();
+const latin = Promise.withResolvers();
+const fonts = {
+  size: 2,
+  check: () => false,
+  load(font, text) {
+    assert.match(font, /"Chosen 0", "Chosen 1"/);
+    return /\p{Script=Han}/u.test(text) ? han.promise : latin.promise;
+  },
+};
+let release;
+const phone = {
+  fonts,
+  setTimeout(cb) { release = cb; },
+  clearTimeout() { release = undefined; },
+};
+const waiting = openPage(android, phone);
+await settle();
+assert.ok(waiting.listeners.data, "等字体时必须并行读完事项并订阅变更");
+assert.match(waiting.page.innerHTML, /role="status"/);
+assert.doesNotMatch(waiting.page.innerHTML, /q-name|task-title|加载中…<\/div>/);
+latin.reject(new Error("missing Latin font"));
+await settle();
+assert.doesNotMatch(waiting.page.innerHTML, /q-name/, "西文失败时仍要等汉字");
+han.resolve([]);
+await settle();
+assert.match(waiting.page.innerHTML, /task-title/);
+assert.equal(release, undefined);
+
+const slow = Promise.withResolvers();
+const stalled = openPage(android, { ...phone, fonts: { ...fonts, load: () => slow.promise } });
+await settle();
+release();
+assert.match(stalled.page.innerHTML, /task-title/);
+stalled.page.innerHTML = "正在输入";
+slow.resolve([]);
+await settle();
+assert.equal(stalled.page.innerHTML, "正在输入", "字体超时后到达不能重建看板");
+console.log("PASS Android board font loading, split font failure, timeout and late arrival");
+
+// 独立实例在同一分钟内做 47 次写卡。第 48 次星标写入尚未返回时，卡片必须等下一窗口。
+{
+  let now = Date.now();
+  class WindowDate extends Date {
+    static now() { return now; }
+  }
+  const local = {}, timers = new Map(), history = [];
+  let saved, check, sync = false, badge;
+  const hold = Promise.withResolvers();
+  const host = {
+    ...nt,
+    on: (event, cb) => local[event] = cb,
+    actions: { handle() {} },
+    data: async () => ({ tasks: [{ id: "1", number: 1, title: "额度", status: "ready" }] }),
+    storage: { get: async key => key === "qd.config" ? { sync, widgetEnabled: true } : {} },
+    cards: {
+      list: async () => saved ? [{ name: "quadrant", card: saved }] : [],
+      set: async (_, value) => {
+        assert.ok(value.html?.includes("额度"));
+        history.push("card");
+        saved = value;
+      },
+    },
+    badges: {
+      list: async () => badge ? [{ task: "1", badge }] : [],
+      set: async batch => {
+        history.push("badge");
+        await hold.promise;
+        badge = batch["1"];
+      },
+    },
+    marks: { list: async () => [] },
+  };
+  const view = { hidden: false, addEventListener() {} };
+  vm.runInNewContext(code, {
+    nt: host, window: view, document: view, navigator: android, Date: WindowDate,
+    setInterval(cb, ms) { assert.equal(ms, 60_000); check = cb; },
+    setTimeout(cb, ms) { timers.set(cb, ms); return cb; },
+    clearTimeout(cb) { timers.delete(cb); },
+  });
+  await settle();
+  assert.deepEqual(history, ["card"]);
+  for (let i = 0; i < 46; i++) await local["card.refresh"]();
+  assert.equal(history.length, 47);
+  assert.deepEqual([...timers.values()], [5_000]);
+  sync = true;
+  check();
+  await settle();
+  const lastCard = saved;
+  assert.equal(history[47], "badge");
+  await assert.rejects(local["card.refresh"](), /write budget/);
+  hold.resolve();
+  await settle();
+  assert.equal(history.length, 48);
+  assert.equal(saved, lastCard);
+  const [retryDraw] = timers.keys();
+  timers.delete(retryDraw);
+  now += 5_000;
+  retryDraw();
+  await settle();
+  assert.deepEqual([...timers.values()], [55_300]);
+  assert.equal(history.length, 48);
+  const [retry] = timers.keys();
+  timers.delete(retry);
+  now += 55_300;
+  retry();
+  await settle();
+  assert.notEqual(saved.html, lastCard.html);
+  assert.equal(history.length, 49);
+  for (let i = 0; i < 3; i++) {
+    now += 60_000;
+    check();
+    await settle();
+  }
+  assert.equal(history.length, 49, "恢复后空闲三个周期不再写卡");
+  assert.equal(timers.size, 0);
+}
+console.log("PASS draft focus, read-only data events, 48-write rolling window, concurrent writes, retry and idle");
+
+// 升级时保留原来的偏好和归类，只撤下本插件的四象限卡片。
+{
+  const local = {}, handlers = {}, timers = new Map(), writes = [], applied = [];
+  const cfg = { sync: true, widgetTitles: true, names: { q3: { zh: "优先回复" } } };
+  const assignments = { "7": "q3" };
+  const original = structuredClone({ cfg, assignments });
+  const task = { id: "7", number: 7, title: "原事项", status: "ready", due: { date: today } };
+  const old = { title: "四象限", text: "原事项", html: '<span data-action="done:7"></span>' };
+  const saved = new Map([["quadrant", old], ["other", { title: "其他", text: "保留" }]]);
+  let check, badge, mark, holdList, failRemoval = true;
+  const calls = [];
+  const host = {
+    ...nt,
+    on: (event, cb) => local[event] = cb,
+    actions: { handle: (name, cb) => handlers[name] = cb },
+    data: async () => structuredClone({ tasks: [task] }),
+    apply: async ops => applied.push(...ops),
+    storage: {
+      get: async key => structuredClone(key === "qd.config" ? cfg : assignments),
+      set: async (key, value) => writes.push([key, value]),
+    },
+    badges: {
+      list: async () => badge ? [{ task: task.id, badge }] : [],
+      set: async batch => { badge = batch[task.id]; },
+    },
+    marks: {
+      list: async () => mark ? [{ day: today, mark }] : [],
+      set: async batch => { mark = batch[today]; },
+    },
+    cards: {
+      list: async () => {
+        const result = Array.from(saved, ([name, card]) => ({ name, card }));
+        if (holdList) await holdList.promise;
+        return result;
+      },
+      set: async (name, value) => {
+        assert.equal(name, "quadrant");
+        if (failRemoval && value === null) throw new Error("offline");
+        calls.push(value);
+        if (value === null) saved.delete(name);
+        else saved.set(name, value);
+      },
+    },
+  };
+  const view = { hidden: false, addEventListener() {} };
+  const errors = [];
+  vm.runInNewContext(code, {
+    nt: host, window: view, document: view, navigator: android, console: { warn: (...args) => errors.push(args) },
+    setInterval(cb, ms) { assert.equal(ms, 60_000); check = cb; },
+    setTimeout(cb, ms) { timers.set(cb, ms); return cb; },
+    clearTimeout(cb) { timers.delete(cb); },
+  });
+  const tap = action => local["card.action"]({ card: "quadrant", action });
+  await settle();
+  assert.equal(errors.length, 1);
+  assert.equal(saved.get("quadrant"), old);
+  assert.equal(badge.text, "优先回复");
+  assert.equal(mark.text, "应急");
+  assert.equal((await handlers.list({})).counts.q3, 1);
+  await tap("done:7"); // 旧图指向真实且仍可完成的事项，撤下失败也必须拦截
+  await tap("refresh");
+  await local["card.refresh"]();
+  assert.deepEqual(applied, []);
+  assert.equal(timers.size, 0);
+  failRemoval = false;
+  check();
+  await settle();
+  assert.deepEqual([...saved.keys()], ["other"]);
+  assert.deepEqual(calls, [null]);
+  task.title = "刚刚改名";
+  await local["task.updated"]();
+  await local.changed({ tasks: ["7"] });
+  await tap("done:7");
+  await local["card.refresh"]();
+  check();
+  await settle();
+  assert.deepEqual(calls, [null]);
+  assert.equal(timers.size, 0);
+  assert.deepEqual({ cfg, assignments }, original);
+  assert.deepEqual(writes, []);
+
+  cfg.widgetEnabled = true;
+  await local["task.updated"]();
+  assert.match(saved.get("quadrant").html, /刚刚改名/);
+  assert.equal(timers.size, 1);
+  holdList = Promise.withResolvers();
+  const pending = tap("refresh");
+  await settle();
+  cfg.widgetEnabled = false;
+  holdList.resolve();
+  await pending;
+  await tap("done:7");
+  await local["card.refresh"]();
+  check();
+  await settle();
+  assert.deepEqual(applied, []);
+  assert.deepEqual([...saved.keys()], ["other"]);
+  assert.equal(calls.length, 3, "排队的刷新不得在关闭后重新发布");
+  assert.equal(calls[2], null);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(writes, []);
+}
+console.log("PASS widget disabled on upgrade, removal retry, stale actions, live markers, re-enable with fresh data, pending refresh");

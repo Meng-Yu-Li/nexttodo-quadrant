@@ -24,7 +24,7 @@ import {
 import {
   STORE_STATE,
   getSyncStatus,
-  requestSync,
+  syncAfterChange,
   trackedStorageSet,
   writeQuadrant,
 } from "./sync";
@@ -143,7 +143,7 @@ async function handleAssign(args: Args): Promise<Json> {
 
   // 等一次对账：小标签与未来 7 天的日历标记要在返回前写完。
   try {
-    await requestSync();
+    await syncAfterChange();
   } catch {
     /* 对账自己会退避重试；象限已经存好了 */
   }

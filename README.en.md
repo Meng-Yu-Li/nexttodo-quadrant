@@ -12,14 +12,24 @@ Sort your tasks into four Eisenhower quadrants — Important & Urgent, Important
 4. **How quadrants are decided**: A task that was never sorted is marked “Unsorted” and does not go to Q4 by default. Unsorted tasks show an “Unsorted” badge after the title, sort after Q4 under “By quadrant”, and sit in their own row at the top of the Quadrant page — drag one into a quadrant or pick one in its details to file it. Quadrants live in the plugin's own data; titles are never changed and tags on tasks are never edited or removed.
 5. **Let an AI file tasks for you**: Once NextTodo's MCP / CLI / agent skill is set up, an AI sees two actions from this plugin: `list` shows the current quadrants and unsorted tasks, and `assign` files a task into a quadrant (`q1`–`q4`, or `none` to clear it back to unsorted). For example, tell your AI “file 写周报 under Q2”. Actions run on a device with NextTodo open, the plugin enabled and unlocked, connected to the server (or local mode).
 
+6. **Add an optional widget**. Go to Plugins → Quadrant → Settings, turn on “Enable home screen widget” and save. On your phone, add NextTodo’s “Plugin cards” widget and choose Quadrant. On a computer, choose “Plugin cards” in the desktop widget or menu bar panel.
+
+The widget counts tasks across all visible folders. It previews one unsorted task and up to three per quadrant, ordered by due date and then task number. Smaller widgets show fewer titles and narrow ones use Q1–Q4. The page’s folder filter and Marks switch do not affect the widget.
+
+On Android and computers, tap the circle beside a task to complete it, or tap its title to open Quadrant. For repeating tasks, this completes only the current occurrence. Circles are hidden for read-only tasks, in counts-only mode and when space is tight. Tap Refresh to reload tasks and request a redraw. Tap elsewhere to open Quadrant. On Android, opening Quadrant or returning to its page also requests a redraw. Some Xiaomi launchers can keep an old image while the tap targets change. If the widget and board disagree, check and complete tasks on the board. Avoid tapping the circles again. On HarmonyOS, tapping the card opens the plugin. The updated card excludes completed and dropped tasks.
+
 ## Settings
 
 Open Settings → Plugins → Quadrant to rename the four groups in Chinese and English. Names only change the displayed text; q1–q4 assignments, colours and sorting stay the same. Clearing a field restores its default name.
 
+“Enable home screen widget” is off by default, including when upgrading from a version without this switch. Turning it off and saving removes the Quadrant card across your account, stops refreshes and disables completion from old cards. Your launcher may briefly show the previous image or a message that the card is unavailable. The board, assignments, badges and calendar marks keep working. Enabling the widget again builds a fresh card from your current tasks.
+
+Quadrant remembers your “Show task titles in the widget” preference, which defaults to on. When the widget is enabled, cards sync across your account. Task titles can appear on your home screen and in other plugins that can read cards. Turn off titles and save to include only group names and counts in the updated card.
+
 ## Permissions
 
 - **read**: Reads tasks, folders, sharing and calendar marks to draw the board, count tasks and notice newly created tasks.
-- **write**: Writes quadrant badges after titles, marks the next 7 days on the calendar, and creates a task when you tap ＋ in the Quadrant page.
+- **write** publishes the widget card, writes task badges and calendar marks for the next 7 days, creates a task when you tap ＋ on the Quadrant page, and completes tasks you check off on the board or widget.
 
 No network access, no data collection.
 
@@ -35,7 +45,7 @@ No. The plugin never reads, edits or deletes tags on a task, and never guesses q
 NextTodo limits a plugin to 60 writes per minute. The plugin batches writes, keeps headroom and backs off automatically; if you drag a lot of tasks past the limit, it finishes within about a minute and the status bar shows how many are left.
 
 **It says some items are pending or badges look stale.**
-Tap the status bar or reopen the Quadrant page to reconcile immediately; coming back to the foreground or reconnecting also retries. The background reconciles once a minute as a fallback.
+Reopen the Quadrant page to request a check. Returning to the foreground or reconnecting also triggers a retry. The background checks once a minute while running. The system may delay checks when it suspends the plugin.
 
 **An AI couldn't file a task?**
 Actions run on a device with NextTodo open, the plugin enabled and unlocked, waiting up to 30 seconds; with no such device the AI is told to ask you to open NextTodo first. Tasks in read-only shared folders, and tasks already done or dropped, can't be changed; if a task isn't found, check its `task_id`.

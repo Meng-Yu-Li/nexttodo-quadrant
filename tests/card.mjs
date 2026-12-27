@@ -113,7 +113,7 @@ vm.runInNewContext(code, {
 async function settle() {
   for (let n = 0; n < 4; n++) await flush();
 }
-function openPage(navigator, overrides = {}) {
+function openPage(navigator, overrides = {}, hostOverrides = {}) {
   const listeners = {};
   const page = {
     hidden: false, documentElement: { classList: { remove() {} } },
@@ -127,6 +127,7 @@ function openPage(navigator, overrides = {}) {
     nt: {
       ...nt, context: { ...nt.context, place: "page" },
       on: (event, cb) => listeners[event] = cb,
+      ...hostOverrides,
     },
     navigator, document: page, window: page, console,
     getComputedStyle: () => ({ fontFamily: '"Chosen 0", "Chosen 1", sans-serif' }),
@@ -362,46 +363,71 @@ console.log("PASS packaged widget, direct completion, read-only tasks, repeated 
   tasks[0].title = originalTitle;
 }
 
-// Android 的汉字和西文可能分开加载。先让数据返回，确认期间没有用备用字形绘制标题。
+// Android 的汉字和西文可能分开加载。字体只在后台预热，不能挡住看板首次显示。
 const han = Promise.withResolvers();
 const latin = Promise.withResolvers();
+const preloaded = [];
 const fonts = {
   size: 2,
   check: () => false,
   load(font, text) {
     assert.match(font, /"Chosen 0", "Chosen 1"/);
+    preloaded.push(text);
     return /\p{Script=Han}/u.test(text) ? han.promise : latin.promise;
   },
 };
-let release;
-const phone = {
-  fonts,
-  setTimeout(cb) { release = cb; },
-  clearTimeout() { release = undefined; },
-};
-const waiting = openPage(android, phone);
+const waiting = openPage(android, { fonts });
 await settle();
-assert.ok(waiting.listeners.data, "等字体时必须并行读完事项并订阅变更");
-assert.match(waiting.page.innerHTML, /role="status"/);
-assert.doesNotMatch(waiting.page.innerHTML, /q-name|task-title|加载中…<\/div>/);
+assert.ok(waiting.listeners.data, "字体预热时照常读完事项并订阅变更");
+assert.deepEqual(preloaded, ["四", "Q1"], "汉字和西文各预热一次");
+assert.match(waiting.page.innerHTML, /q-name/);
+assert.match(waiting.page.innerHTML, /task-title/);
+const firstBoard = waiting.page.innerHTML;
 latin.reject(new Error("missing Latin font"));
 await settle();
-assert.doesNotMatch(waiting.page.innerHTML, /q-name/, "西文失败时仍要等汉字");
+assert.equal(waiting.page.innerHTML, firstBoard, "西文失败不重画看板");
 han.resolve([]);
 await settle();
-assert.match(waiting.page.innerHTML, /task-title/);
-assert.equal(release, undefined);
+assert.equal(waiting.page.innerHTML, firstBoard, "字体到达不重画看板");
 
 const slow = Promise.withResolvers();
-const stalled = openPage(android, { ...phone, fonts: { ...fonts, load: () => slow.promise } });
+const stalled = openPage(android, { fonts: { ...fonts, load: () => slow.promise } });
 await settle();
-release();
-assert.match(stalled.page.innerHTML, /task-title/);
+assert.match(stalled.page.innerHTML, /task-title/, "字体迟迟未到也不挡看板");
 stalled.page.innerHTML = "正在输入";
 slow.resolve([]);
 await settle();
-assert.equal(stalled.page.innerHTML, "正在输入", "字体超时后到达不能重建看板");
-console.log("PASS Android board font loading, split font failure, timeout and late arrival");
+assert.equal(stalled.page.innerHTML, "正在输入", "字体迟到不能重建看板");
+console.log("PASS Android board font preload is non-blocking, split failure and late arrival");
+// 连续读取时，先发后到的旧响应必须丢弃，不能把后到的较新数据盖回去。
+const slowRead = Promise.withResolvers();
+let readCount = 0;
+const race = openPage(android, {}, {
+  data: () => {
+    readCount++;
+    // 启动时同步对账与看板各读一次，都给初始事项；之后的两次刷新第一次故意慢、第二次立即返回。
+    if (readCount <= 2) return Promise.resolve({ tasks: [{ id: "1", number: 1, title: "初始事项", status: "ready" }] });
+    if (readCount === 3) return slowRead.promise;
+    return Promise.resolve({ tasks: [{ id: "1", number: 1, title: "较新事项", status: "ready" }] });
+  },
+});
+await settle();
+assert.match(race.page.innerHTML, /初始事项/);
+race.listeners.data();
+await flush();
+await flush();
+assert.equal(readCount, 3, "第一次刷新停在慢响应上");
+race.listeners.data();
+await flush();
+await flush();
+await settle();
+assert.equal(readCount, 4);
+assert.match(race.page.innerHTML, /较新事项/);
+slowRead.resolve({ tasks: [{ id: "1", number: 1, title: "过期旧事项", status: "ready" }] });
+await settle();
+assert.match(race.page.innerHTML, /较新事项/);
+assert.doesNotMatch(race.page.innerHTML, /过期旧事项/);
+console.log("PASS stale board read responses are ignored");
 
 // 独立实例在同一分钟内做 47 次写卡。第 48 次星标写入尚未返回时，卡片必须等下一窗口。
 {

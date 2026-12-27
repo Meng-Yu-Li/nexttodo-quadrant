@@ -820,3 +820,11 @@ html.qd-dragging body {
     font-size: 12px;
   }
 }
+
+/* 系统开启「减少动态效果」时，收起箭头和拖拽残影不做过渡动画。 */
+@media (prefers-reduced-motion: reduce) {
+  .triage-toggle svg,
+  .drag-ghost {
+    transition: none;
+  }
+}

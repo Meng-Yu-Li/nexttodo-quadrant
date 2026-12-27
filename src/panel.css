@@ -269,6 +269,21 @@ button {
   animation: dlg-flash 2.2s ease forwards;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .dlg-flash {
+    animation-name: dlg-flash-reduced;
+  }
+}
+
+@keyframes dlg-flash-reduced {
+  0%, 100% {
+    opacity: 0;
+  }
+  5%, 90% {
+    opacity: 0.9;
+  }
+}
+
 @keyframes dlg-flash {
   0% {
     opacity: 0;

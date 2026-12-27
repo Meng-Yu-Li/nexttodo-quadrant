@@ -1,4 +1,4 @@
-/* 颜色、圆角、字体和间距都走 NextTodo 的主题变量；页面自身不铺底色。 */
+/* 颜色、圆角和间距走 NextTodo 的主题变量；字体用系统字体，页面自身不铺底色。 */
 * {
   box-sizing: border-box;
 }
@@ -9,10 +9,10 @@ body {
   /* 宿主从内容测量设置页高度，不能让根元素依赖初始为 0 的 iframe。 */
   height: auto;
   color: var(--nt-text);
-  /* 宿主主题变量在切换页面时可能晚于首帧注入。回退到系统字体，避免先闪成浏览器默认衬线字体。 */
-  font-family: var(--nt-font, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
-  font-size: var(--nt-font-size, 15px);
-  line-height: var(--nt-line-height, 1.5);
+  /* 不引用宿主注入的异步字体：等待字体文件时浏览器不会先画空白，也不会在字体到达后变换字形。 */
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
   background: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;

@@ -1,4 +1,4 @@
-/* 详情面板与事项菜单对话框：只用 NextTodo 的主题变量。 */
+/* 详情面板与事项菜单对话框：颜色用 NextTodo 的主题变量，字体用系统字体。 */
 * {
   box-sizing: border-box;
 }
@@ -7,9 +7,9 @@ html,
 body {
   margin: 0;
   color: var(--nt-text);
-  font-family: var(--nt-font);
-  font-size: var(--nt-font-size);
-  line-height: var(--nt-line-height);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
   background: none;
   -webkit-tap-highlight-color: transparent;
 }

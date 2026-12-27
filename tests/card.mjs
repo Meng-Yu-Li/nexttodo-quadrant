@@ -363,42 +363,25 @@ console.log("PASS packaged widget, direct completion, read-only tasks, repeated 
   tasks[0].title = originalTitle;
 }
 
-// Android 的汉字和西文可能分开加载。字体只在后台预热，不能挡住看板首次显示。
-const han = Promise.withResolvers();
-const latin = Promise.withResolvers();
-const preloaded = [];
-const fonts = {
-  size: 2,
-  check: () => false,
-  load(font, text) {
-    assert.match(font, /"Chosen 0", "Chosen 1"/);
-    preloaded.push(text);
-    return /\p{Script=Han}/u.test(text) ? han.promise : latin.promise;
-  },
-};
-const waiting = openPage(android, { fonts });
-await settle();
-assert.ok(waiting.listeners.data, "字体预热时照常读完事项并订阅变更");
-assert.deepEqual(preloaded, ["四", "Q1"], "汉字和西文各预热一次");
-assert.match(waiting.page.innerHTML, /q-name/);
-assert.match(waiting.page.innerHTML, /task-title/);
-const firstBoard = waiting.page.innerHTML;
-latin.reject(new Error("missing Latin font"));
-await settle();
-assert.equal(waiting.page.innerHTML, firstBoard, "西文失败不重画看板");
-han.resolve([]);
-await settle();
-assert.equal(waiting.page.innerHTML, firstBoard, "字体到达不重画看板");
-
-const slow = Promise.withResolvers();
-const stalled = openPage(android, { fonts: { ...fonts, load: () => slow.promise } });
-await settle();
-assert.match(stalled.page.innerHTML, /task-title/, "字体迟迟未到也不挡看板");
-stalled.page.innerHTML = "正在输入";
-slow.resolve([]);
-await settle();
-assert.equal(stalled.page.innerHTML, "正在输入", "字体迟到不能重建看板");
-console.log("PASS Android board font preload is non-blocking, split failure and late arrival");
+// 看板使用系统字体，不引用宿主异步字体，也不调用 document.fonts；首屏直接有文字、不随后换字形。
+{
+  const noFonts = {
+    get size() { assert.fail("页面不应检查 document.fonts"); },
+    check() { assert.fail("页面不应检查宿主字体"); },
+    load() { assert.fail("页面不应加载宿主字体"); },
+  };
+  const ready = openPage(android, { fonts: noFonts });
+  await settle();
+  assert.ok(ready.listeners.data, "照常读完事项并订阅变更");
+  assert.match(ready.page.innerHTML, /q-name/);
+  assert.match(ready.page.innerHTML, /task-title/);
+  const pageHtml = dist(manifest.pages[0].file);
+  assert.doesNotMatch(pageHtml, /var\(--nt-font[),]/, "页面不应引用宿主字体变量");
+  assert.match(pageHtml, /font-family:\s*system-ui/, "页面使用系统字体栈");
+  const panelHtml = dist("detail.html");
+  assert.doesNotMatch(panelHtml, /var\(--nt-font[),]/, "面板不应引用宿主字体变量");
+}
+console.log("PASS board uses system fonts without host font loading");
 // 连续读取时，先发后到的旧响应必须丢弃，不能把后到的较新数据盖回去。
 const slowRead = Promise.withResolvers();
 let readCount = 0;

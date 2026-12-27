@@ -573,7 +573,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.11.15</span></div>
+    )}</span><span class="mono">QUADRANT v1.11.16</span></div>
   </div>`;
   // 内容没变就别重建 DOM：不打断滚动、焦点和正在进行的拖拽。
   if (html === lastRenderedHtml) return;
@@ -921,17 +921,6 @@ function bindAppEvents() {
 
 /* ───────────────────────── 启动与事件 ───────────────────────── */
 
-/** Android 跟随系统的字体可能分汉字和西文两个文件异步到达。后台预热即可，不挡看板首屏：数据一到就画出真实内容，字体就绪后浏览器会自动用新字形重绘。 */
-function warmBoardFonts() {
-  if (!android || !document.fonts?.size) return;
-  // NextTodo 在每个 Android 插件页按需读取手机字体，汉字和西文可能分属两个文件。
-  const font = `16px ${getComputedStyle(app).fontFamily}`;
-  const samples = ["四", "Q1"].filter((text) => !document.fonts.check(font, text));
-  if (!samples.length) return;
-  // 字体失败、超时或迟到都不重建看板，避免打断输入。
-  void Promise.allSettled(samples.map((text) => document.fonts.load(font, text)));
-}
-
 function scheduleReload() {
   if (reloadTimer !== undefined) window.clearTimeout(reloadTimer);
   reloadTimer = window.setTimeout(() => {
@@ -962,7 +951,6 @@ async function boot() {
     }
     return;
   }
-  warmBoardFonts();
   bindAppEvents();
   bindDrag();
   render();

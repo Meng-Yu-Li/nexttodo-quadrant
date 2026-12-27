@@ -58,7 +58,6 @@ let folderFilter = ALL_FILTER;
 let syncOn = true;
 let names: QuadrantNameMap = namesFromConfig(null);
 let booting = true;
-let loadingFonts = false;
 let loadError: string | null = null;
 let adding: QuadrantId | null = null;
 let triageCollapsed = false;
@@ -68,16 +67,30 @@ let stateDirty = false;
 let reloadTimer: number | undefined;
 let actionStatus = "";
 let lastActionAt = 0;
+let lastRenderedHtml = "";
+/** 每次读取递增；晚到的旧响应直接丢弃，避免旧数据盖掉新数据。 */
+let loadSeq = 0;
 
 /* ───────────────────────── 读数据、算四象限 ───────────────────────── */
 
-async function dueLabelFor(task: DataTask, dueDate: string | null): Promise<string> {
+/** 截止日文案：宿主每格式化一项都要过一次桥，按日期、时间、起始和语言缓存，重画时不再重复调用。 */
+const DUE_TEXT_CACHE_LIMIT = 500;
+const dueTextCache = new Map<string, Promise<string>>();
+
+function dueLabelFor(task: DataTask, dueDate: string | null): Promise<string> | string {
   if (!dueDate || !task.due) return "";
+  const key = JSON.stringify([task.due.date, task.due.time ?? null, task.due.from ?? null, lang]);
+  const cached = dueTextCache.get(key);
+  if (cached) return cached;
+  let request: Promise<string>;
   try {
-    return await nt.format.due(task.due, false);
+    request = Promise.resolve(nt.format.due(task.due, false)).catch(() => dueDate);
   } catch {
-    return dueDate;
+    request = Promise.resolve(dueDate);
   }
+  if (dueTextCache.size >= DUE_TEXT_CACHE_LIMIT) dueTextCache.clear();
+  dueTextCache.set(key, request);
+  return request;
 }
 
 async function loadData(initial = false) {
@@ -86,31 +99,41 @@ async function loadData(initial = false) {
     loadError = null;
     render();
   }
+  const seq = ++loadSeq;
+  const current = () => seq === loadSeq;
   try {
     const next = await nt.data();
+    if (!current()) return;
     const tasks = next.tasks ?? [];
+    let nextState = state;
+    let shouldSave = false;
     if (!stateDirty) {
       if (!stateReady) {
         // 还没读到过 qd.state：先按空处理（全部「待归类」），不猜、不写；之后每次重画都从存储里读最新的。
-        state = {};
-        stateReady = true;
+        nextState = {};
       } else {
         // 后台、详情面板或 agent 可能刚改过 qd.state：每次重画都从存储里读最新的，别拿旧的一份覆盖。
         const stored = normalizeState(await nt.storage.get(STORE_STATE));
+        if (!current()) return;
         const pruned = pruneState(stored, tasks);
-        state = pruned;
-        if (initial && pruned !== stored) {
-          await saveState().catch(() => {
-            stateDirty = true;
-          });
-        }
+        nextState = pruned;
+        shouldSave = initial && pruned !== stored;
       }
     } else {
       const pruned = pruneState(state, tasks);
-      if (pruned !== state) state = pruned;
+      if (pruned !== state) nextState = pruned;
     }
-    const base = analyze(next, lang, state, todayStr(), names);
+    const base = analyze(next, lang, nextState, todayStr(), names);
     const dueTexts = await Promise.all(base.active.map((item) => dueLabelFor(item.task, item.dueDate)));
+    // 这次读取的每一步都可能是异步的；回来时已经有更新的一次读取接手，就丢弃这份旧结果。
+    if (!current()) return;
+    state = nextState;
+    stateReady = true;
+    if (shouldSave) {
+      await saveState().catch(() => {
+        stateDirty = true;
+      });
+    }
     const active = base.active.map((item, index) => ({ ...item, dueText: dueTexts[index] ?? "" }));
     analysis = { ...base, active };
     if (folderFilter !== ALL_FILTER && !analysis.folderOptions.some((option) => option.id === folderFilter)) {
@@ -120,6 +143,7 @@ async function loadData(initial = false) {
     loadError = null;
     render();
   } catch (err) {
+    if (!current()) return;
     booting = false;
     loadError = err instanceof Error ? err.message : String(err);
     render();
@@ -303,7 +327,7 @@ function renderBar(): string {
         <span class="bar-switch"><nt-switch id="sync-toggle"${syncOn ? " checked" : ""} aria-label="${esc(t("标记同步", "Marker sync"))}"></nt-switch></span>
       </span>
     </div>
-    <div class="bar-note"><span id="sync-status" class="bar-note-line">${esc(statusText())}</span><span class="bar-note-limit">${esc(
+    <div class="bar-note"><span id="sync-status" class="bar-note-line" role="status" aria-live="polite">${esc(statusText())}</span><span class="bar-note-limit">${esc(
       t(
         "插件受写入频率限制，同一时间无法写入过多，等待会自动完成",
         "Plugins are rate-limited on writes; too many at once will finish automatically after a short wait",
@@ -322,7 +346,7 @@ function renderTask(item: TaskInfo): string {
   if (item.paused) meta.push(`<span class="meta-state">${esc(t("暂停", "Paused"))}</span>`);
   else if (item.waiting) meta.push(`<span class="meta-state">${esc(t("等待", "Waiting"))}</span>`);
   return `<div class="task" data-task-id="${id}" data-q="${item.quadrant ?? ""}">
-    <button class="task-check" type="button" data-done="${id}" aria-label="${esc(t("完成", "Complete"))}"><span class="task-check-box" aria-hidden="true"></span></button>
+    <button class="task-check" type="button" data-done="${id}" aria-label="${esc(t("完成", "Complete") + "：" + task.title)}"><span class="task-check-box" aria-hidden="true"></span></button>
     <button class="task-main" type="button" data-open="${id}">
       <span class="task-title">${esc(task.title)}</span>
       ${meta.length ? `<span class="task-meta">${meta.join("")}</span>` : ""}
@@ -446,7 +470,9 @@ function renderSettingsPage(config: QuadConfig) {
       config = cfg;
       widget.toggleAttribute("checked", cfg.widgetEnabled);
       showTitles.checked = cfg.widgetTitles;
-      await requestSync();
+      // 改象限名、开关小组件、切换是否显示标题都改变了卡片内容：和事项改动一样走 syncAfterChange，
+      // 让 Android 桌面收到强制重绘，而不是只做一次普通对账。
+      await syncAfterChange();
       for (const input of inputs) input.value = nameOf(input.dataset.name as QuadrantId);
       status.textContent = cfg.widgetEnabled ? t("已保存", "Saved") : t("已保存，桌面小组件已停用", "Saved. Widget disabled.");
     } catch {
@@ -459,27 +485,86 @@ function renderSettingsPage(config: QuadConfig) {
   });
 }
 
+/** 记下四个列表的滚动位置和当前焦点，重建 DOM 后原样还原，避免后台同步触发重画时列表跳回顶部、焦点丢失。 */
+interface ViewState {
+  scroll: Record<string, number>;
+  focus: string | null;
+}
+
+function focusKeyOf(el: Element | null | undefined): string | null {
+  if (!el || typeof (el as HTMLElement).hasAttribute !== "function") return null;
+  const node = el as HTMLElement;
+  if (node.id) return `#${node.id}`;
+  const data = node.dataset ?? {};
+  if (data.done) return `done:${data.done}`;
+  if (data.open) return `open:${data.open}`;
+  if (data.add) return `add:${data.add}`;
+  if (node.hasAttribute("data-toggle-triage")) return "toggle-triage";
+  return null;
+}
+
+function captureViewState(): ViewState {
+  const scroll: Record<string, number> = {};
+  try {
+    for (const list of app.querySelectorAll<HTMLElement>(".q-list")) {
+      const key = (list.closest<HTMLElement>(".quad")?.dataset.q ?? (list.closest(".triage") ? "triage" : "")) || "";
+      if (key && list.scrollTop > 0) scroll[key] = list.scrollTop;
+    }
+    const active = document.activeElement as HTMLElement | null | undefined;
+    const focused = active && app.contains?.(active) && typeof active.closest === "function" ? focusKeyOf(active) : null;
+    return { scroll, focus: focused };
+  } catch {
+    return { scroll: {}, focus: null };
+  }
+}
+
+function restoreViewState(view: ViewState) {
+  try {
+    for (const [key, top] of Object.entries(view.scroll)) {
+      const list =
+        key === "triage"
+          ? app.querySelector<HTMLElement>(".triage .q-list")
+          : app.querySelector<HTMLElement>(`.quad[data-q="${key}"] .q-list`);
+      if (list) list.scrollTop = top;
+    }
+    if (view.focus) {
+      const target = view.focus.startsWith("#")
+        ? app.querySelector<HTMLElement>(view.focus)
+        : Array.from(app.querySelectorAll<HTMLElement>("[data-done],[data-open],[data-add],[data-toggle-triage]")).find(
+            (el) => focusKeyOf(el) === view.focus,
+          );
+      target?.focus?.({ preventScroll: true });
+    }
+  } catch {
+    /* 还原失败不影响看板显示 */
+  }
+}
+
+function paintRoot(html: string) {
+  clearDragState();
+  lastRenderedHtml = html;
+  app.innerHTML = html;
+}
+
 function render() {
-  if (loadingFonts) return;
   // 其他页面写卡、改标记都会触发 data。编辑时保留原输入节点，提交或失焦后再画最新数据。
   if (adding && document.activeElement?.id === "add-input") return;
-  clearDragState();
   if (booting && !analysis) {
-    app.innerHTML = `<div class="page"><div class="loading">${esc(t("加载中…", "Loading…"))}</div></div>`;
+    paintRoot(`<div class="page"><div class="loading">${esc(t("加载中…", "Loading…"))}</div></div>`);
     return;
   }
   if (loadError) {
-    app.innerHTML = `<div class="page">
+    paintRoot(`<div class="page">
       <nt-empty icon="list">${esc(t("读取事项失败", "Couldn't read tasks"))}<br>${esc(loadError)}</nt-empty>
       <div class="center"><nt-button id="retry">${esc(t("重新加载", "Reload"))}</nt-button></div>
-    </div>`;
+    </div>`);
     return;
   }
   if (!analysis) return;
 
   const visible = filterItems(analysis.active, folderFilter);
   const triage = unsortedItems(visible);
-  app.innerHTML = `<div class="page">
+  const html = `<div class="page">
     ${renderBar()}
     ${triage.length ? renderTriage(triage) : ""}
     <div class="board">${QUADRANTS.map((meta) => renderQuadrant(meta, visible)).join("")}</div>
@@ -488,10 +573,15 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.11.12</span></div>
+    )}</span><span class="mono">QUADRANT v1.11.15</span></div>
   </div>`;
+  // 内容没变就别重建 DOM：不打断滚动、焦点和正在进行的拖拽。
+  if (html === lastRenderedHtml) return;
 
+  const view = captureViewState();
+  paintRoot(html);
   bindControls();
+  restoreViewState(view);
   if (adding) {
     const input = app.querySelector<HTMLInputElement>("#add-input");
     input?.focus();
@@ -642,6 +732,7 @@ function clearDragGhosts() {
 
 function clearDragState() {
   if (drag && drag.timer !== null) window.clearTimeout(drag.timer);
+  document.removeEventListener?.("touchmove", preventTouch);
   clearDragGhosts();
   app.querySelectorAll<HTMLElement>(".is-dragging").forEach((el) => el.classList.remove("is-dragging"));
   app.querySelectorAll<HTMLElement>(".drop-target").forEach((el) => el.classList.remove("drop-target"));
@@ -830,28 +921,15 @@ function bindAppEvents() {
 
 /* ───────────────────────── 启动与事件 ───────────────────────── */
 
-function prepareBoardFonts() {
+/** Android 跟随系统的字体可能分汉字和西文两个文件异步到达。后台预热即可，不挡看板首屏：数据一到就画出真实内容，字体就绪后浏览器会自动用新字形重绘。 */
+function warmBoardFonts() {
   if (!android || !document.fonts?.size) return;
   // NextTodo 在每个 Android 插件页按需读取手机字体，汉字和西文可能分属两个文件。
   const font = `16px ${getComputedStyle(app).fontFamily}`;
   const samples = ["四", "Q1"].filter((text) => !document.fonts.check(font, text));
   if (!samples.length) return;
-
-  const ready = Promise.allSettled(samples.map((text) => document.fonts.load(font, text)));
-  loadingFonts = true;
-  app.innerHTML = `<div class="page" role="status" aria-label="${t("加载中…", "Loading…")}">
-    <div class="bar-row"><div class="bar-pill"></div></div>
-    <div class="board">${QUADRANTS.map(() => '<div class="quad"><nt-card></nt-card></div>').join("")}</div>
-  </div>`;
-  // 读事项和同步照常进行。超时后即使字体迟到，也不重建看板打断输入。
-  function finish() {
-    if (!loadingFonts) return;
-    loadingFonts = false;
-    window.clearTimeout(timeout);
-    if (!booting) render();
-  }
-  const timeout = window.setTimeout(finish, 500);
-  void ready.then(finish);
+  // 字体失败、超时或迟到都不重建看板，避免打断输入。
+  void Promise.allSettled(samples.map((text) => document.fonts.load(font, text)));
 }
 
 function scheduleReload() {
@@ -884,7 +962,7 @@ async function boot() {
     }
     return;
   }
-  prepareBoardFonts();
+  warmBoardFonts();
   bindAppEvents();
   bindDrag();
   render();

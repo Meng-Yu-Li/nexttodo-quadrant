@@ -29,6 +29,7 @@ export interface QuadConfig {
   sync: boolean;
   widgetEnabled: boolean;
   widgetTitles: boolean;
+  widgetComplete: boolean;
   names: QuadrantNameMap;
 }
 
@@ -167,6 +168,8 @@ export function normalizeConfig(raw: unknown): QuadConfig {
     // 老版本只有标题偏好，不能把它当成启用小组件的授权。
     widgetEnabled: cfg.widgetEnabled === true,
     widgetTitles: cfg.widgetTitles !== false,
+    // 已启用的旧卡片保留直接勾选。隐藏标题或停用时只保留偏好。
+    widgetComplete: cfg.widgetComplete === undefined || cfg.widgetComplete === true,
     names: normalizeNames(cfg.names),
   };
 }
@@ -251,9 +254,8 @@ function folderMap(folders: DataFolder[]): Map<string, DataFolder> {
   return new Map(folders.map((folder) => [String(folder.id), folder]));
 }
 
-export function folderPath(folders: DataFolder[], id: string | null): string {
+function folderPath(byId: Map<string, DataFolder>, id: string | null): string {
   if (!id) return "";
-  const byId = folderMap(folders);
   const names: string[] = [];
   const seen = new Set<string>();
   let cur: string | null = id;
@@ -277,9 +279,8 @@ export function sharedRootIds(shares: DataShare[]): Set<string> {
   return ids;
 }
 
-function isSharedFolder(folders: DataFolder[], roots: Set<string>, id: string | null): boolean {
+function isSharedFolder(byId: Map<string, DataFolder>, roots: Set<string>, id: string | null): boolean {
   if (!id || roots.size === 0) return false;
-  const byId = folderMap(folders);
   const seen = new Set<string>();
   let cur: string | null = id;
   while (cur && !seen.has(cur)) {
@@ -363,7 +364,8 @@ export function buildMarks(active: TaskInfo[], today: string, lang: Lang): Recor
 }
 
 export function analyze(data: Data, lang: Lang, state: QuadState, today = todayStr(), names = DEFAULT_QUADRANT_NAMES): Analysis {
-  const folders = data.folders ?? [];
+  // 同一快照下的几千条事项共用文件夹索引，避免逐条重建整棵树。
+  const folders = folderMap(data.folders ?? []);
   const sharedRoots = sharedRootIds(data.shares ?? []);
   const active: TaskInfo[] = [];
 

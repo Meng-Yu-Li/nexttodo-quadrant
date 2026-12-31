@@ -724,3 +724,58 @@ console.log("PASS draft focus, read-only data events, 48-write rolling window, c
   assert.deepEqual(writes, []);
 }
 console.log("PASS widget disabled on upgrade, removal retry, stale actions, live markers, re-enable with fresh data, pending refresh");
+
+// 同一套打包页面验证全已归格、筛选后待归类为空、关闭清回和空看板。
+{
+  const items = [{ id: "1", title: "会议", number: 1, status: "ready", folder_id: "demo" }];
+  const folders = [{ id: "demo", name: "演示" }];
+  const render = async (tasks, showClearEntry = true) => {
+    const filter = { value: "demo", addEventListener(_, fn) { this.change = fn; } };
+    const { page } = openPage(android, {
+      querySelector(selector) {
+        if (selector === "#app") return this;
+        return selector === "#folder-filter" ? filter : null;
+      },
+    }, {
+      data: async () => ({ tasks, folders }),
+      storage: { get: async key => key === "qd.config" ? { showClearEntry, sync: false } : { "1": "q1" } },
+      cards: { list: async () => [] },
+    });
+    await settle();
+    return { page, filter };
+  };
+  const sorted = await render(items);
+  assert.match(sorted.page.innerHTML, /class="triage[ "]/, "全部归格后仍可拖回待归类");
+  assert.match(sorted.page.innerHTML, /松开即可清回待归类/);
+  assert.doesNotMatch(sorted.page.innerHTML, /data-toggle-triage/, "空列表不提供无效的折叠按钮");
+  const mixed = await render([...items, { id: "2", title: "未归档事项", number: 2, status: "ready" }]);
+  assert.match(mixed.page.innerHTML, /data-toggle-triage/);
+  mixed.filter.change();
+  assert.match(mixed.page.innerHTML, /松开即可清回待归类/);
+  assert.doesNotMatch(mixed.page.innerHTML, /未归档事项|data-toggle-triage/);
+  assert.doesNotMatch((await render(items, false)).page.innerHTML, /class="triage[ "]/);
+  assert.doesNotMatch((await render([])).page.innerHTML, /class="triage[ "]/);
+}
+console.log("PASS empty Unsorted drop target, folder filter, disabled clearing and empty board");
+
+// 读取配置失败时，监听面板打开的选格框仍须能显示四格。
+{
+  const task = { id: "demo", title: "会议", status: "ready" };
+  const app = { addEventListener() {} };
+  vm.runInNewContext(script(manifest.dialogs[0].file), {
+    document: { documentElement: {}, querySelector: () => app },
+    nt: {
+      context: { language: "zh", args: { task: task.id } },
+      on() {},
+      data: async () => ({ tasks: [task] }),
+      storage: { get: async key => {
+        if (key === "qd.config") throw new Error("config unavailable");
+        return {};
+      } },
+    },
+  });
+  await settle();
+  assert.equal((app.innerHTML.match(/data-q="q[1-4]"/g) ?? []).length, 4);
+  assert.match(app.innerHTML, /暂不归类/);
+}
+console.log("PASS picker remains available when config cannot be read");

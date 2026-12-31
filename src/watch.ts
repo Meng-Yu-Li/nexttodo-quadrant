@@ -35,13 +35,12 @@ function skipAtMs(raw: unknown): number {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
 }
 
-/** 设置里的「永久默认不弹」：开启后新建事项先留在待归类，用户仍可在详情/菜单手动归类。 */
-async function defaultSkipEnabled(): Promise<boolean> {
+/** 未保存过设置时正常询问并记账。读取异常时只在当前面板去重。 */
+async function promptMode(): Promise<"skip" | "ask" | "ask-locally"> {
   try {
-    return (await readConfig()).defaultSkip;
+    return (await readConfig()).defaultSkip ? "skip" : "ask";
   } catch {
-    /* 配置读不到时保持原有询问行为，避免因存储故障静默屏蔽弹窗。 */
-    return false;
+    return "ask-locally";
   }
 }
 
@@ -56,7 +55,8 @@ const zh = () => nt.context.language !== "en";
 const t = (zhText: string, enText: string) => (zh() ? zhText : enText);
 const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
-let queue: DataTask[] = [];
+const queue: { task: DataTask; canRecord: boolean }[] = [];
+const askedLocally = new Set<string>();
 let busy = false;
 
 async function markPrompted(id: string): Promise<void> {
@@ -89,12 +89,16 @@ function dialogTitle(task: DataTask): string {
   return t(`把「${clipped}」放进哪一格？`, `Which quadrant for “${clipped}”?`);
 }
 
-async function askQuadrant(task: DataTask, flash: string | null): Promise<string | null> {
+async function askQuadrant(task: DataTask, flash: string | null, canRecord: boolean): Promise<string | null> {
   const id = String(task.id);
-  try {
-    await markPrompted(id);
-  } catch {
-    /* 记录写不进去也照样问，最多下次再问一次 */
+  if (canRecord) {
+    try {
+      await markPrompted(id);
+    } catch {
+      askedLocally.add(id);
+    }
+  } else {
+    askedLocally.add(id);
   }
   try {
     const result = await nt.ui.dialog("assign", {
@@ -118,9 +122,13 @@ async function drain(): Promise<void> {
   try {
     let flash: string | null = null;
     while (queue.length) {
-      const task = queue.shift();
+      const entry = queue.shift();
       // 排队期间可能已经被分格、被问过，或用户点了「跳过」；问之前再确认一次。
-      if (task && (await stillNeedsAsking(task))) flash = await askQuadrant(task, flash);
+      if (!entry || !(await stillNeedsAsking(entry.task))) continue;
+      const mode = await promptMode();
+      if (mode === "skip") continue;
+      // 入队或出队时有一次读配置失败，本次都不写跨设备的已询问记录。
+      flash = await askQuadrant(entry.task, flash, entry.canRecord && mode === "ask");
     }
     if (flash) {
       // 没有下一个框了，把最后一条提示用普通 toast 显示。
@@ -136,6 +144,7 @@ async function drain(): Promise<void> {
 }
 
 async function stillNeedsAsking(task: DataTask): Promise<boolean> {
+  if (askedLocally.has(String(task.id))) return false;
   try {
     const [rawState, rawPrompted, rawSkip, data] = await Promise.all([
       nt.storage.get(STORE_STATE),
@@ -147,7 +156,6 @@ async function stillNeedsAsking(task: DataTask): Promise<boolean> {
     if (id in normalizeState(rawState)) return false; // 已经有格子
     if (id in normalizePrompted(rawPrompted)) return false; // 已经问过
     if (inSkipWindow(task, skipAtMs(rawSkip))) return false; // 被「跳过」覆盖
-    if (await defaultSkipEnabled()) return false; // 设置开启：永久默认不弹，事项留在待归类
     // 排队期间事项可能已经被删除、已完成或已放弃：不再弹窗。
     const fresh = (data.tasks ?? []).find((item) => String(item.id) === id);
     if (!fresh || fresh.status === "done" || fresh.status === "dropped") return false;
@@ -174,9 +182,10 @@ async function consider(id: string, fallback?: DataTask): Promise<void> {
     if (!fresh) return;
     if (fresh.status === "done" || fresh.status === "dropped") return;
     if (id in normalizePrompted(rawPrompted)) return; // 已经问过
-    if (inSkipWindow(fresh, skipAtMs(rawSkip))) return; // 点了「跳过」：这之前 1 分钟内的待归类事项不再问
-    if (await defaultSkipEnabled()) return; // 设置开启：永久默认不弹，之后仍可手动归类
-    queue.push(fresh);
+    if (inSkipWindow(fresh, skipAtMs(rawSkip))) return;
+    const mode = await promptMode();
+    if (mode === "skip") return;
+    queue.push({ task: fresh, canRecord: mode === "ask" });
     void drain();
   } catch {
     /* 读不到就先不问 */

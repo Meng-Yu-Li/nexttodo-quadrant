@@ -29,7 +29,10 @@ Open Settings → Plugins → Quadrant to rename the four groups in Chinese and 
 Quadrant remembers your “Show task titles in the widget” preference, which defaults to on. When the widget is enabled, cards sync across your account. Task titles can appear on your home screen and in other plugins that can read cards. Turn off titles and save to include only group names and counts in the updated card.
 
 “Complete tasks directly from the widget” defaults to on. It requires the widget and task titles to be enabled. Turn it off and save to keep previews and Refresh, hide the circles and ignore completion requests from older cards. Hiding titles preserves this preference.
+
 **New tasks & Unsorted**
+
+When all visible tasks have a quadrant and clearing is enabled, the “Unsorted (0)” row stays at the top. Drop a task there to clear its quadrant. The list keeps your previous expand or collapse preference.
 
 - “Skip the quadrant prompt for new tasks” is off by default. When on and saved, new tasks do not open the quadrant dialog and stay Unsorted; file them later from details or the ⋮ menu. Turn it off to restore the prompt after each new task. The one-time “Skip” (which only affects tasks created before the moment you tapped it) still works.
 - “Show ‘Clear to unsorted’ entry” is on by default. When on, the details panel, ⋮ menu and picker dialog each offer a “Clear to unsorted” button, and a task can also be dragged onto the Unsorted area at the top to clear it (hover the collapsed header for about half a second to expand it). Clearing removes the task's quadrant record and updates its badge and calendar marks. When off, the buttons and drag-and-drop target are hidden and Unsorted does not accept drops; tasks can only be moved between quadrants.

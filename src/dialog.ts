@@ -48,7 +48,12 @@ async function toast(message: string) {
 
 async function load() {
   try {
-    const [data, raw, cfg] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get(STORE_CONFIG)]);
+    // 监听面板在配置读取异常时仍会询问，选格框也要能使用默认名称。
+    const [data, raw, cfg] = await Promise.all([
+      nt.data(),
+      nt.storage.get(STORE_STATE),
+      nt.storage.get(STORE_CONFIG).catch(() => ({ showClearEntry: false })),
+    ]);
     const config = normalizeConfig(cfg);
     currentData = data;
     state = normalizeState(raw);

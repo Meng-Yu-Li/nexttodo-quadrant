@@ -8,7 +8,7 @@
 - `npm run dev`：`nexttodo-plugin dev`，默认 `http://127.0.0.1:5174`，给 NextTodo 开发者模式连
 - `npm run build`：`tsc && nexttodo-plugin build`，产出 `dist/plugin.zip`
 - `npm run check -- --strict`：按官方规范检查
-- `npm test` 构建后运行 `tests/card.mjs`，用内存中的宿主接口验证打包后的后台与页面脚本。模拟卡片已保存但桌面绘制中断，检查补画、快速退回桌面、失败重试和普通对账去重。同时验证看板使用系统字体、不检查和加载宿主异步字体，首屏直接显示文字。
+- `npm test` 构建后先跑 `tests/unit.mjs`（qd.config 新开关默认值、`withoutQuadrant` 删 key、watch 永久跳过守卫，用构建后的 `watch.html` 在 vm 中验证），再跑 `tests/card.mjs`，用内存中的宿主接口验证打包后的后台与页面脚本。模拟卡片已保存但桌面绘制中断，检查补画、快速退回桌面、失败重试和普通对账去重；含 `assign` 的 `none` 清回路径（删 `qd.state` key、星标换中性待归类标、日历标记撤销、重复清回 no-op）。同时验证看板使用系统字体、不检查和加载宿主异步字体，首屏直接显示文字。
 
 ## 代码结构
 
@@ -18,12 +18,13 @@
 | `src/sync.ts` | 与 NextTodo 本体对账，批量写 badges / marks，按需发布卡片，管理写入预算、退避和 `writeQuadrant` |
 | `src/card.ts` / `cards.css` | 生成小组件的四格布局和读屏摘要，按卡片宽度和手机视口高度调整显示 |
 | `src/background.ts` | 后台常驻：注册 agent 动作，每分钟兜底对账，监听 changed / task.* / context |
-| `src/actions.ts` | agent 动作（`nt.actions.handle`）：`list` 只读看当前分格，`assign` 给事项设格或清回待归类 |
-| `src/main.ts` | 四象限插件页（待归类区、四格看板、拖拽换格、页内新建、文件夹筛选、同步开关） |
-| `src/detail.ts` | 事项详情面板（`panels at: detail`）：四格点选 |
-| `src/menu.ts` | 事项菜单弹窗（`menus on: task`）：四格列表选择 |
-| `src/watch.ts` | 隐形监听面板（`panels at: next`、`at: folder`，高度 0）：收到 `task.created`（本机界面添加）或 `changed`（AI/agent、别的设备、共享成员带来的事项）后弹选格对话框 |
-| `src/dialog.ts` | 选格对话框（`dialogs` 的 `assign`）：2×2 四格点选或「暂不归类」 |
+| `src/actions.ts` | agent 动作（`nt.actions.handle`）：`list` 只读看当前分格，`assign` 给事项设格或清回待归类；校验与错误文案复用 `quadrant-command.ts` |
+| `src/quadrant-command.ts` | 改象限/清回的共享命令层：统一校验（不存在、已完成/放弃、只读共享）、`writeQuadrant("none")` 删 key 与错误文案，供 agent、详情/菜单/弹窗按钮、拖拽投放共用 |
+| `src/main.ts` | 四象限插件页（待归类区、四格看板、拖拽换格与拖到待归类清回、页内新建、文件夹筛选、同步开关） |
+| `src/detail.ts` | 事项详情面板（`panels at: detail`）：四格点选与「清回待归类」 |
+| `src/menu.ts` | 事项菜单弹窗（`menus on: task`）：四格列表选择与「清回待归类」 |
+| `src/watch.ts` | 隐形监听面板（`panels at: next`、`at: folder`，高度 0）：收到 `task.created`（本机界面添加）或 `changed`（AI/agent、别的设备、共享成员带来的事项）后弹选格对话框；`defaultSkip` 开启时短路 |
+| `src/dialog.ts` | 选格对话框（`dialogs` 的 `assign`）：2×2 四格点选、「暂不归类」、「跳过」与「清回待归类」 |
 | `src/picker.ts` / `src/panel.css` | 详情面板、菜单弹窗、选格对话框共用的小组件与样式 |
 | `src/style.css` | 主页面样式 |
 
@@ -42,7 +43,7 @@
 ## 数据
 
 - `qd.state`：`{ [taskId]: "q1" | "q2" | "q3" | "q4" }`；没有记录就是「待归类」（不再视为 `q4`），标题后小标签显示「待归类」（中性色，rank 5，排在四格之后），日历标记跳过，四象限页顶部单独列出。页面、详情面板、选格对话框、后台读写前都先 `nt.storage.get` 再合并写回。
-- `qd.config` 保存 `sync`、`widgetEnabled`、`widgetTitles` 和四组中英文名称 `names`。只有 `widgetEnabled === true` 才启用小组件。旧配置缺少该字段时按关闭处理，无需改写存储。`sync` 只控制星标与日历标记，`widgetTitles` 控制卡片和读屏摘要是否包含事项标题，这两个偏好默认开启。改名保留 q1–q4 ID、颜色和排序。
+- `qd.config` 保存 `sync`、`widgetEnabled`、`widgetTitles`、`defaultSkip`、`showClearEntry`、`triageCollapsed` 和四组中英文名称 `names`。只有 `widgetEnabled === true` 才启用小组件。旧配置缺少该字段时按关闭处理，无需改写存储。`sync` 只控制星标与日历标记，`widgetTitles` 控制卡片和读屏摘要是否包含事项标题，这两个偏好默认开启。`defaultSkip` 仅在显式 `true` 时永久跳过新建弹窗（默认关，不影响一次性 `qd.skip`）；`showClearEntry` 仅在显式 `false` 时隐藏详情/菜单/选格弹窗的「清回待归类」入口（默认显示）；`triageCollapsed` 仅在显式 `false` 时默认展开，首启默认折叠，手动切换后写回同一字段。改名保留 q1–q4 ID、颜色和排序。
 - `qd.prompted`：`{ [taskId]: number }`，已经弹过选格框的事项，避免重复打扰；监听面板启动时清掉已不在的事项。
 - `qd.skip`：点击「跳过」的时刻（毫秒）。创建时间（`created_at`，缺失时退回 `updated_at`）在点击时刻之前的待归类事项都不再弹选格框，保持待归类；点击之后新建的照常询问。
 - 1.8.1 起不再读取或取下任何指令标签（`#Q1`、`#重要不紧急` 等都只是普通标签）；也不再回填 Q4（不写 `qd.meta`），没记录的事项就是「待归类」。
@@ -50,7 +51,7 @@
 
 ## 新建后弹窗的判定（`src/watch.ts`）
 
-`task.created` 只由本机界面改动触发；AI/agent、别的设备或共享成员带来的事项不发 `task.created`，改走 `changed`（`Changed.tasks` 是事项 id 列表，带 `by: user | agent | member`），监听面板两个事件都接。本插件自己做的新建不触发。流程：等 500ms（让页内新建或 AI 分格先写完 `qd.state`）→ 重读 `qd.state`、`qd.prompted`、`qd.skip` 和最新数据 → 有格子、已问过、已完成/放弃、在跳过窗口内的都跳过 → 记入 `qd.prompted` → `nt.ui.dialog("assign", { title, args: { task, title } })` → 对话框里点格就写 `qd.state`、对账、`nt.ui.close({ quadrant })`；点「暂不归类」或关掉就 `nt.ui.close(null)`；点「跳过」写 `qd.skip = Date.now()` 并 `nt.ui.close({ skipped: true })`，队列里其它待归类事项在弹出前会再次检查（含事项是否已被删除/完成），直接略过；对话框打开时若发现事项已不存在或已完成也会立刻自动关闭，不显示“已经不在”的提示。顶部状态栏第二行固定显示写入频率提示。
+`task.created` 只由本机界面改动触发；AI/agent、别的设备或共享成员带来的事项不发 `task.created`，改走 `changed`（`Changed.tasks` 是事项 id 列表，带 `by: user | agent | member`），监听面板两个事件都接。本插件自己做的新建不触发。流程：等 500ms（让页内新建或 AI 分格先写完 `qd.state`）→ 重读 `qd.state`、`qd.prompted`、`qd.skip`、`qd.config` 和最新数据 → 有格子、已问过、已完成/放弃、在跳过窗口内、或设置开启永久默认跳过（`defaultSkip`）的都跳过（永久跳过不写 `qd.prompted`，也不影响一次性 `qd.skip`）→ 记入 `qd.prompted` → `nt.ui.dialog("assign", { title, args: { task, title } })` → 对话框里点格就写 `qd.state`、对账、`nt.ui.close({ quadrant })`；点「暂不归类」或关掉就 `nt.ui.close(null)`；点「跳过」写 `qd.skip = Date.now()` 并 `nt.ui.close({ skipped: true })`，队列里其它待归类事项在弹出前会再次检查（含事项是否已被删除/完成），直接略过；对话框打开时若发现事项已不存在或已完成也会立刻自动关闭，不显示“已经不在”的提示。顶部状态栏第二行固定显示写入频率提示。
 
 ## 小组件
 
@@ -83,9 +84,15 @@
 
 12. 在 Android 小组件上点事项圆圈，核对归类和待归类计数、后续事项补位、只读项、重复项连点、点击文字跳转及窄屏裁剪。
 13. 在 Android 上选用与 WebView 默认字体明显不同的手机字体，从「接下来」和文件夹反复切到四象限。检查筛选栏、象限名、事项标题和数字是否立即出现、不再先闪空白框架，也不在随后变换字形。切回默认字体再测。
+14. 设置 → 新建与待归类：打开「新建时默认不弹窗选格」并保存，在「接下来」新建事项应直接留在待归类、不弹窗；详情/⋮ 菜单仍可手动归类；关闭开关保存后恢复弹窗。一次性「跳过」在开启永久跳过时仍按原窗口逻辑生效。
+15. 「显示『清回待归类』入口」开启时，详情面板、⋮ 菜单、选格弹窗三处都有入口；点清回后象限色标变为中性「待归类」标、日历标记撤销、待归类计数 +1，且可再次归格。关闭并保存后三处入口同时消失（agent `assign` 的 `none` 不受该开关影响）。
+16. 「默认折叠『待归类』列表」默认开启：首启折叠；手动展开/收起后杀掉页面重进保持；关闭开关后首启展开，手动操作仍被记住。设置页开关与看板实际状态双向一致。
+17. 「显示『清回待归类』入口」开启时，长按四格事项拖到顶部待归类区：拖拽中整块主色描边并显示「松开即可清回待归类」，松手后象限 key 删除、标记/星标撤销并 toast；待归类折叠时拖到标题栏悬停约 320ms 自动展开（仅拖拽中临时展开，不写折叠偏好）。开关关闭时待归类不高亮、不接受投放，四格互拖正常；从待归类拖起再放回待归类是 no-op；已完成/已放弃/只读共享文件夹的事项拖拽清回与按钮拦截一致。
 
 ## 更新记录
 
+- **1.13.0** 在 1.12.0 的「清回待归类」开关上增加拖拽投放：自定义 pointer 拖拽的命中目标从四格扩大到待归类区（含折叠标题栏），新增 `DragDropTarget`/`dragCommitAction` 决策纯函数与 `clearTask()` 提交；拖拽中待归类高亮并显示投放提示，折叠态 dwell 320ms 自动展开。清回校验、删 key、对账、toast 抽为共享模块 `src/quadrant-command.ts`（`prepareClearToUnsorted`），agent `assign:"none"`、详情/⋮ 菜单/选格弹窗与拖拽共用同一链路；`showClearEntry` 关闭时待归类不命中、不高亮、松手无动作。`tests/unit.mjs` 覆盖投放决策与统一校验，`tests/card.mjs` 增补已完成/已放弃/只读事项的清回拦截。版本 1.12.0 → 1.13.0。
+- **1.12.0** 对应 issue #2 的三项设置：新增「新建时默认不弹窗选格」（`qd.config.defaultSkip`，默认关；开启后新事项留在待归类，可手动归类，不影响一次性跳过与去重）、「显示『清回待归类』入口」（`qd.config.showClearEntry`，默认开；详情、⋮ 菜单、选格弹窗新增清回入口，`writeQuadrant` 支持 `none`/`null`/`undefined` 删 key，与 agent `assign:"none"` 走同一对账路径，星标换中性待归类标、日历标记撤销）、「默认折叠『待归类』列表」（`qd.config.triageCollapsed`，默认折叠，手动切换持久化并与设置开关双向同步）。设置页新增「新建与待归类」分组，中英文案齐备；`tests/unit.mjs` 覆盖配置默认值、删 key 与 watch 守卫，`tests/card.mjs` 增补 `assign none` 端到端断言。版本 1.11.16 → 1.12.0。
 - **1.11.16** 对照官方「习惯打卡」插件处理首屏字体：看板、设置页、详情面板和选格对话框不再引用宿主注入的异步字体 `--nt-font`，改用系统字体栈，并移除 Android 字体预热。避免 WebView 等待字体文件时把文字画成空白，以及字体到达后整页字形变换。
 
 - **1.11.15** 对齐标准应用的「所有写入都走统一小组件刷新入口」：设置页保存象限名称、小组件开关或标题偏好后改用 syncAfterChange，Android 桌面会像事项改动一样安排强制重绘换图；普通对账、定时检查仍不额外触发补画。

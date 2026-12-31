@@ -283,6 +283,24 @@ await settle();
 assert.equal(badges["1"].text, "马上处理");
 assert.equal(marks[today].text, "必办");
 assert.equal(warnings.length, 1);
+
+// assign none（清回待归类）：qd.state 删 key，星标与日历标记随对账撤销；重复清回是 no-op。
+const noneResult = await actions.assign({ task_id: "1", quadrant: "none" });
+assert.equal(noneResult.changed, true);
+assert.equal(noneResult.quadrant, null);
+assert.equal("1" in state, false);
+// 象限色标被中性的「待归类」标替换（不是清空标题标），日历标记则随撤。
+assert.equal(badges["1"]?.text, "待归类");
+assert.equal(badges["1"]?.color, "neutral");
+assert.equal(marks[today], null, "清回后日历标记应被对账清除");
+const noneAgain = await actions.assign({ task_id: "1", quadrant: "none" });
+assert.equal(noneAgain.changed, false);
+assert.equal("1" in state, false);
+
+// 清回与换格共用校验：已完成/已放弃的事项不能改。
+await assert.rejects(actions.assign({ task_id: "7", quadrant: "none" }), /完成|放弃/);
+await assert.rejects(actions.assign({ task_id: "8", quadrant: "none" }), /完成|放弃/);
+
 failCard = false;
 failMarks = true;
 tick();
@@ -300,6 +318,8 @@ add('确认 "交付" & <资料>', "q1");
 add("只读事项", "q2");
 tasks[1].folder_id = "shared";
 shares.push({ folder_id: "shared", viewers: ["me"] });
+// 只读共享文件夹里的事项不能清回（与换格、详情/菜单/弹窗拦截一致）。
+await assert.rejects(actions.assign({ task_id: "2", quadrant: "none" }), /只读/);
 add("每天阅读", "q3", today);
 tasks[2].due.repeat = { every: 1 };
 add("收件箱");

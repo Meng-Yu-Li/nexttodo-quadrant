@@ -29,6 +29,12 @@ export interface QuadConfig {
   sync: boolean;
   widgetEnabled: boolean;
   widgetTitles: boolean;
+  /** 永久默认不弹新建选格框：开启后新事项先留「待归类」，用户仍可手动归类。 */
+  defaultSkip: boolean;
+  /** 在详情面板、⋮ 菜单、选格弹窗里显示「清回待归类」入口。 */
+  showClearEntry: boolean;
+  /** 待归类区是否折叠；用户手动展开/收起后写入同一字段，重进保持。首启默认折叠。 */
+  triageCollapsed: boolean;
   names: QuadrantNameMap;
 }
 
@@ -167,6 +173,12 @@ export function normalizeConfig(raw: unknown): QuadConfig {
     // 老版本只有标题偏好，不能把它当成启用小组件的授权。
     widgetEnabled: cfg.widgetEnabled === true,
     widgetTitles: cfg.widgetTitles !== false,
+    // 老用户升级后仍保持“新建询问”的既有行为，只有显式开启才永久跳过。
+    defaultSkip: cfg.defaultSkip === true,
+    // 清回待归类入口默认显示；只有用户显式关闭才隐藏。
+    showClearEntry: cfg.showClearEntry !== false,
+    // 待归类区首启默认折叠；用户手动展开/收起后会把显式值写回来。
+    triageCollapsed: cfg.triageCollapsed !== false,
     names: normalizeNames(cfg.names),
   };
 }
@@ -233,6 +245,14 @@ export function quadrantOf(state: QuadState, taskId: string): QuadrantId | null 
 
 export function withQuadrant(state: QuadState, taskId: string, quadrant: QuadrantId): QuadState {
   return { ...state, [taskId]: quadrant };
+}
+
+/** 清回待归类：象限记录直接删掉（待归类 = qd.state 里没有这个 key）。本来就没有时原样返回。 */
+export function withoutQuadrant(state: QuadState, taskId: string): QuadState {
+  if (!(taskId in state)) return state;
+  const next: QuadState = { ...state };
+  delete next[taskId];
+  return next;
 }
 
 /** 事项删了，它在插件里的记录也跟着走，免得越积越多。 */
@@ -310,6 +330,38 @@ export function taskWritable(data: Data, task: DataTask): boolean {
     cur = folder?.parent_id ? String(folder.parent_id) : null;
   }
   return true;
+}
+
+/** 改象限（含清回待归类）前的统一业务校验；返回错误码，null 表示可以改。 */
+export type QuadrantChangeErrorCode = "task-not-found" | "task-done-or-dropped" | "task-readonly";
+
+export function quadrantChangeError(data: Data, task: DataTask | undefined): QuadrantChangeErrorCode | null {
+  if (!task) return "task-not-found";
+  if (task.status === "done" || task.status === "dropped") return "task-done-or-dropped";
+  if (!taskWritable(data, task)) return "task-readonly";
+  return null;
+}
+
+/** 拖拽投放目标：q1–q4 或 "none"（待归类）。 */
+export type DragDropTarget = QuadrantId | "none" | null;
+
+/** 拖拽松手时的提交决策（纯函数，便于单测）。 */
+export type DragCommitAction = "move" | "clear" | "noop" | "denied";
+
+export function dragCommitAction(
+  from: QuadrantId | "none",
+  target: DragDropTarget,
+  clearEntryEnabled: boolean,
+): DragCommitAction {
+  if (!target) return "noop";
+  if (target === "none") {
+    // 本来就在待归类：无论开关如何都是 no-op。
+    if (from === "none") return "noop";
+    // 清回入口关闭时，待归类不接受从四格拖入的投放（与按钮显隐口径一致）。
+    if (!clearEntryEnabled) return "denied";
+    return "clear";
+  }
+  return from === target ? "noop" : "move";
 }
 
 export function buildBadges(active: TaskInfo[], lang: Lang, names = DEFAULT_QUADRANT_NAMES): Record<string, Badge> {

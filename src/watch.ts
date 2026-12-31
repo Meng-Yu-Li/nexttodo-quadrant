@@ -5,7 +5,7 @@
 import type { Changed } from "@nexttodo/plugin";
 import type { DataTask } from "./model";
 import { normalizeState } from "./model";
-import { STORE_PROMPTED, STORE_SKIP, STORE_STATE } from "./sync";
+import { readConfig, STORE_PROMPTED, STORE_SKIP, STORE_STATE } from "./sync";
 
 document.documentElement.style.margin = "0";
 document.body.style.cssText = "margin:0;height:0;padding:0;overflow:hidden;background:none";
@@ -33,6 +33,16 @@ function createdAtMs(task: DataTask): number {
 
 function skipAtMs(raw: unknown): number {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+}
+
+/** 设置里的「永久默认不弹」：开启后新建事项先留在待归类，用户仍可在详情/菜单手动归类。 */
+async function defaultSkipEnabled(): Promise<boolean> {
+  try {
+    return (await readConfig()).defaultSkip;
+  } catch {
+    /* 配置读不到时保持原有询问行为，避免因存储故障静默屏蔽弹窗。 */
+    return false;
+  }
 }
 
 /** 点过「跳过」后，在点击时刻之前创建、仍待归类的事项都不再弹窗（全部按「暂不归类」）。 */
@@ -137,6 +147,7 @@ async function stillNeedsAsking(task: DataTask): Promise<boolean> {
     if (id in normalizeState(rawState)) return false; // 已经有格子
     if (id in normalizePrompted(rawPrompted)) return false; // 已经问过
     if (inSkipWindow(task, skipAtMs(rawSkip))) return false; // 被「跳过」覆盖
+    if (await defaultSkipEnabled()) return false; // 设置开启：永久默认不弹，事项留在待归类
     // 排队期间事项可能已经被删除、已完成或已放弃：不再弹窗。
     const fresh = (data.tasks ?? []).find((item) => String(item.id) === id);
     if (!fresh || fresh.status === "done" || fresh.status === "dropped") return false;
@@ -164,6 +175,7 @@ async function consider(id: string, fallback?: DataTask): Promise<void> {
     if (fresh.status === "done" || fresh.status === "dropped") return;
     if (id in normalizePrompted(rawPrompted)) return; // 已经问过
     if (inSkipWindow(fresh, skipAtMs(rawSkip))) return; // 点了「跳过」：这之前 1 分钟内的待归类事项不再问
+    if (await defaultSkipEnabled()) return; // 设置开启：永久默认不弹，之后仍可手动归类
     queue.push(fresh);
     void drain();
   } catch {

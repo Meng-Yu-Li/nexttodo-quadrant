@@ -1,21 +1,23 @@
 import "./panel.css";
 import { currentLabel, gridHtml } from "./picker";
 import {
+  normalizeConfig,
   normalizeState,
   quadrantOf,
   type Lang,
   type QuadState,
   type QuadrantId,
-  namesFromConfig,
   type QuadrantNameMap,
 } from "./model";
 import { STORE_CONFIG, STORE_STATE, syncAfterChange, writeQuadrant } from "./sync";
+import { QuadrantCommandError, prepareClearToUnsorted, quadrantCommandText } from "./quadrant-command";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const taskId = nt.context.task ? String(nt.context.task) : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
-let names: QuadrantNameMap = namesFromConfig(null);
+let names: QuadrantNameMap = normalizeConfig(null).names;
+let showClearEntry = true;
 let hasTask = false;
 let busy = false;
 let loadError: string | null = null;
@@ -41,8 +43,10 @@ async function load() {
   }
   try {
     const [data, raw, cfg] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get(STORE_CONFIG)]);
+    const config = normalizeConfig(cfg);
     state = normalizeState(raw);
-    names = namesFromConfig(cfg);
+    names = config.names;
+    showClearEntry = config.showClearEntry;
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
     hasTask = Boolean(task);
     loadError = null;
@@ -73,6 +77,7 @@ function render() {
         </div>
         <p class="pick-sub">${esc(t("点一下，把这个事项放进哪一格。", "Tap a quadrant for this task."))}</p>
         ${gridHtml(current, lang, names)}
+        ${current && showClearEntry ? `<button class="qclear" type="button" data-clear="1">${esc(t("清回待归类", "Clear to unsorted"))}</button>` : ""}
       </div>
     </nt-card>
   </div>`;
@@ -101,6 +106,36 @@ async function choose(quadrant: QuadrantId) {
   }
 }
 
+async function clearToUnsorted() {
+  if (busy || !taskId || !hasTask) return;
+  if (!quadrantOf(state, taskId)) return;
+  busy = true;
+  try {
+    await prepareClearToUnsorted(taskId);
+    const next = { ...state };
+    delete next[taskId];
+    state = next;
+    render();
+    // 与 agent 的 none、拖拽清回走同一对账路径：星标、日历标记随撤。
+    await syncAfterChange();
+    await toast(t("已清回待归类", "Moved back to Unsorted"));
+  } catch (err) {
+    const message =
+      err instanceof QuadrantCommandError
+        ? quadrantCommandText(err.code, lang, taskId)
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    await toast(
+      message === "write budget"
+        ? t("写入太频繁，请稍后再试", "Too many writes; try again in a moment")
+        : message,
+    );
+  } finally {
+    busy = false;
+  }
+}
+
 function scheduleReload() {
   if (reloadTimer !== undefined) window.clearTimeout(reloadTimer);
   reloadTimer = window.setTimeout(() => {
@@ -114,6 +149,10 @@ app.addEventListener("click", (event) => {
   const quadrant = button?.dataset.q;
   if (quadrant === "q1" || quadrant === "q2" || quadrant === "q3" || quadrant === "q4") {
     void choose(quadrant);
+    return;
+  }
+  if ((event.target as HTMLElement).closest("[data-clear]")) {
+    void clearToUnsorted();
   }
 });
 

@@ -319,6 +319,7 @@ button {
 
 .dlg-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 12px;
@@ -337,4 +338,42 @@ button {
 
 .dlg-skip:active {
   background: var(--nt-press);
+}
+
+/* 详情面板：清回待归类（次要操作，放在四格下面） */
+
+.qclear {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  border: 1px solid var(--nt-outline-variant);
+  border-radius: var(--nt-radius-small, 8px);
+  background: var(--nt-surface);
+  color: var(--nt-text-variant);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.qclear:active {
+  background: var(--nt-press);
+}
+
+/* ⋮ 菜单：清回待归类放在四格列表之后，用分隔线与换格操作区分 */
+
+.qclear-row {
+  margin-top: 4px;
+  border-top: 1px solid var(--nt-outline-variant);
+  border-radius: 0;
+  color: var(--nt-text-variant);
+}
+
+.qclear-row .qname {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* 选格弹窗：清回待归类贴左，跳过/暂不归类仍在右侧 */
+
+.dlg-clear {
+  margin-right: auto;
 }

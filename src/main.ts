@@ -5,6 +5,7 @@ import {
   QUADRANTS,
   ROOT_FILTER,
   analyze,
+  dragCommitAction,
   filterItems,
   itemsByQuadrant,
   normalizeState,
@@ -14,6 +15,7 @@ import {
   withQuadrant,
   type Analysis,
   type DataTask,
+  type DragDropTarget,
   type Lang,
   type QuadrantId,
   type QuadrantMeta,
@@ -39,6 +41,7 @@ import {
   trackedStorageSet,
   type SyncReason,
 } from "./sync";
+import { QuadrantCommandError, prepareClearToUnsorted, quadrantCommandText } from "./quadrant-command";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const placeSettings = nt.context.place === "settings";
@@ -60,7 +63,10 @@ let names: QuadrantNameMap = namesFromConfig(null);
 let booting = true;
 let loadError: string | null = null;
 let adding: QuadrantId | null = null;
-let triageCollapsed = false;
+// 首启默认折叠；loadConfig 读到 qd.config 后用记忆值覆盖，手动切换会写回同一字段。
+let triageCollapsed = true;
+// 清回入口开关：开启时拖拽可投放到待归类；关闭时待归类不接受投放。
+let showClearEntry = true;
 let creating = false;
 let busy = false;
 let stateDirty = false;
@@ -157,6 +163,8 @@ async function loadConfig() {
     const cfg = await readConfig();
     names = cfg.names;
     syncOn = cfg.sync;
+    triageCollapsed = cfg.triageCollapsed;
+    showClearEntry = cfg.showClearEntry;
   } catch {
     // 暂时读不到时保留上次显示的配置。
   }
@@ -166,6 +174,19 @@ async function saveConfig(cfg: QuadConfig) {
   await trackedStorageSet(STORE_CONFIG, JSON.parse(JSON.stringify(cfg)));
   names = cfg.names;
   syncOn = cfg.sync;
+  triageCollapsed = cfg.triageCollapsed;
+  showClearEntry = cfg.showClearEntry;
+}
+
+/** 待归类区手动展开/收起后记住；写盘失败不影响本次操作，下次切换再试。 */
+async function persistTriageCollapsed() {
+  try {
+    const cfg = await readConfig();
+    cfg.triageCollapsed = triageCollapsed;
+    await saveConfig(cfg);
+  } catch {
+    /* 保留内存中的折叠态，等下次手动切换或保存设置时再落盘。 */
+  }
 }
 
 async function loadState() {
@@ -395,6 +416,7 @@ function renderTriage(items: TaskInfo[]): string {
   return `<section class="triage${collapsed ? " collapsed" : ""}">
     <nt-card>
       <div class="triage-body">
+        ${showClearEntry ? `<div class="triage-drop-hint" aria-hidden="true">${esc(t("松开即可清回待归类", "Release to move back to Unsorted"))}</div>` : ""}
         <div class="q-cap">
           <span class="q-name">${esc(name)}</span>
           <span class="q-count">(${items.length})</span>
@@ -433,6 +455,43 @@ function renderSettingsPage(config: QuadConfig) {
       <span>${esc(t("在小组件中显示事项标题", "Show task titles in the widget"))}</span>
     </label>
     <p class="settings-help">${esc(t("其他能读取插件卡片的插件也能看到这些标题。关闭后，卡片只显示分组和数量。", "Other plugins that can read cards can see these titles too. Turn this off to show only group names and counts."))}</p>
+    <h2 class="settings-group-title">${esc(t("新建与待归类", "New tasks & Unsorted"))}</h2>
+    <div class="settings-widget settings-switch-row">
+      <div class="settings-switch-text">
+        <strong>${esc(t("新建时默认不弹窗选格", "Skip the quadrant prompt for new tasks"))}</strong>
+        <small class="settings-desc">${esc(
+          t(
+            "开启后，新建事项先留在「待归类」，可随时在详情或 ⋮ 菜单里归类；关闭后恢复每次新建询问。一次性「跳过」仍按原逻辑生效。",
+            "When on, new tasks stay “Unsorted” until you file them from details or the ⋮ menu. Turn off to be asked again after each new task; the one-time “Skip” still works.",
+          ),
+        )}</small>
+      </div>
+      <nt-switch id="default-skip" aria-label="${esc(t("新建时默认不弹窗选格", "Skip the quadrant prompt for new tasks"))}"${config.defaultSkip ? " checked" : ""}></nt-switch>
+    </div>
+    <div class="settings-widget settings-switch-row">
+      <div class="settings-switch-text">
+        <strong>${esc(t("显示「清回待归类」入口", "Show “Clear to unsorted” entry"))}</strong>
+        <small class="settings-desc">${esc(
+          t(
+            "在事项详情、⋮ 菜单和选格弹窗里提供「清回待归类」按钮，也可以把事项拖到顶部「待归类」区域；关闭后按钮和拖拽投放都隐藏，只能换到其他象限。",
+            "Adds a Clear-to-unsorted button in details, the ⋮ menu and the picker, and lets you drag tasks onto the Unsorted area. When off, the buttons and drop target are hidden; tasks can only move between quadrants.",
+          ),
+        )}</small>
+      </div>
+      <nt-switch id="show-clear-entry" aria-label="${esc(t("显示「清回待归类」入口", "Show “Clear to unsorted” entry"))}"${config.showClearEntry ? " checked" : ""}></nt-switch>
+    </div>
+    <div class="settings-widget settings-switch-row">
+      <div class="settings-switch-text">
+        <strong>${esc(t("默认折叠「待归类」列表", "Collapse the Unsorted list by default"))}</strong>
+        <small class="settings-desc">${esc(
+          t(
+            "首次打开时折叠待归类区；手动展开或收起后会记住，下次进入保持该状态。",
+            "The Unsorted section starts collapsed on first open. Your manual expand/collapse choice is remembered on the next visit.",
+          ),
+        )}</small>
+      </div>
+      <nt-switch id="triage-collapsed" aria-label="${esc(t("默认折叠「待归类」列表", "Collapse the Unsorted list by default"))}"${config.triageCollapsed ? " checked" : ""}></nt-switch>
+    </div>
     <div class="settings-actions"><button id="save-settings" type="button">${esc(t("保存", "Save"))}</button><button id="reset-settings" class="secondary" type="button">${esc(t("恢复默认", "Restore defaults"))}</button></div>
     <p id="settings-status" class="settings-status" role="status"></p>
   </div></nt-card></div>`;
@@ -445,6 +504,16 @@ function renderSettingsPage(config: QuadConfig) {
     showTitles.disabled = !isEnabled();
     status.textContent = t("点击保存以应用更改", "Save to apply changes");
   });
+  const switchOn = (el: HTMLElement & { checked?: boolean }): boolean =>
+    typeof el.checked === "boolean" ? el.checked : el.hasAttribute("checked");
+  const defaultSkipSwitch = app.querySelector<HTMLElement & { checked?: boolean }>("#default-skip")!;
+  const clearEntrySwitch = app.querySelector<HTMLElement & { checked?: boolean }>("#show-clear-entry")!;
+  const triageSwitch = app.querySelector<HTMLElement & { checked?: boolean }>("#triage-collapsed")!;
+  for (const sw of [defaultSkipSwitch, clearEntrySwitch, triageSwitch]) {
+    sw.addEventListener("change", () => {
+      status.textContent = t("点击保存以应用更改", "Save to apply changes");
+    });
+  }
   const controls = app.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button");
   app.querySelector("#reset-settings")!.addEventListener("click", () => {
     for (const input of inputs) input.value = DEFAULT_QUADRANT_NAMES[input.dataset.name as QuadrantId][lang];
@@ -460,6 +529,9 @@ function renderSettingsPage(config: QuadConfig) {
       // 仅改名时不覆盖另一设备刚保存的开关和标题偏好。
       if (isEnabled() !== config.widgetEnabled) cfg.widgetEnabled = isEnabled();
       if (showTitles.checked !== config.widgetTitles) cfg.widgetTitles = showTitles.checked;
+      if (switchOn(defaultSkipSwitch) !== config.defaultSkip) cfg.defaultSkip = switchOn(defaultSkipSwitch);
+      if (switchOn(clearEntrySwitch) !== config.showClearEntry) cfg.showClearEntry = switchOn(clearEntrySwitch);
+      if (switchOn(triageSwitch) !== config.triageCollapsed) cfg.triageCollapsed = switchOn(triageSwitch);
       for (const input of inputs) {
         const id = input.dataset.name as QuadrantId;
         if (input.value !== config.names[id][lang]) {
@@ -470,6 +542,9 @@ function renderSettingsPage(config: QuadConfig) {
       config = cfg;
       widget.toggleAttribute("checked", cfg.widgetEnabled);
       showTitles.checked = cfg.widgetTitles;
+      defaultSkipSwitch.toggleAttribute("checked", cfg.defaultSkip);
+      clearEntrySwitch.toggleAttribute("checked", cfg.showClearEntry);
+      triageSwitch.toggleAttribute("checked", cfg.triageCollapsed);
       // 改象限名、开关小组件、切换是否显示标题都改变了卡片内容：和事项改动一样走 syncAfterChange，
       // 让 Android 桌面收到强制重绘，而不是只做一次普通对账。
       await syncAfterChange();
@@ -573,7 +648,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.11.16</span></div>
+    )}</span><span class="mono">QUADRANT v1.13.0</span></div>
   </div>`;
   // 内容没变就别重建 DOM：不打断滚动、焦点和正在进行的拖拽。
   if (html === lastRenderedHtml) return;
@@ -686,6 +761,31 @@ async function moveTask(taskId: string, quadrant: QuadrantId) {
   );
 }
 
+/** 拖到待归类松手：与详情/菜单/选格弹窗的「清回待归类」共用校验、写盘与对账。 */
+async function clearTask(taskId: string) {
+  if (busy) return;
+  busy = true;
+  try {
+    const { changed } = await prepareClearToUnsorted(taskId);
+    await Promise.all([loadData(false), syncAfterChange()]);
+    const message = changed
+      ? t("已清回待归类", "Moved back to Unsorted")
+      : t("事项已在待归类", "Already in Unsorted");
+    setActionStatus(message, 3200);
+    await toast(message);
+  } catch (err) {
+    const message =
+      err instanceof QuadrantCommandError
+        ? quadrantCommandText(err.code, lang, taskId)
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    await toast(message);
+  } finally {
+    busy = false;
+  }
+}
+
 async function completeTask(taskId: string) {
   if (busy) return;
   busy = true;
@@ -706,8 +806,8 @@ async function completeTask(taskId: string) {
 
 interface DragState {
   id: string;
-  /** 从哪一格拖起；待归类的事项是 null。 */
-  from: QuadrantId | null;
+  /** 从哪一格拖起；待归类的事项记为 "none"。 */
+  from: QuadrantId | "none";
   pointerId: number;
   startX: number;
   startY: number;
@@ -715,11 +815,15 @@ interface DragState {
   lastY: number;
   row: HTMLElement;
   timer: number | null;
+  /** 悬停在折叠的待归类标题上时，延迟自动展开的定时器。 */
+  dwellTimer: number | null;
+  /** 本次拖拽是否已临时展开待归类（结束时恢复折叠态）。 */
+  dwellExpanded: boolean;
   active: boolean;
   ghost: HTMLElement | null;
   grabX: number;
   grabY: number;
-  target: QuadrantId | null;
+  target: DragDropTarget;
 }
 
 let drag: DragState | null = null;
@@ -732,6 +836,8 @@ function clearDragGhosts() {
 
 function clearDragState() {
   if (drag && drag.timer !== null) window.clearTimeout(drag.timer);
+  if (drag && drag.dwellTimer !== null) window.clearTimeout(drag.dwellTimer);
+  if (drag?.dwellExpanded) previewTriageExpanded(false);
   document.removeEventListener?.("touchmove", preventTouch);
   clearDragGhosts();
   app.querySelectorAll<HTMLElement>(".is-dragging").forEach((el) => el.classList.remove("is-dragging"));
@@ -750,17 +856,43 @@ function quadRects(): { q: QuadrantId; rect: DOMRect }[] {
   return out;
 }
 
-function hitQuadrant(x: number, y: number): QuadrantId | null {
+function insideRect(x: number, y: number, rect: DOMRect): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
+/** 待归类区域（标题栏 + 列表体；折叠时只剩标题栏）。仅在清回入口开启时作为投放目标。 */
+function triageRect(): DOMRect | null {
+  const el = app.querySelector<HTMLElement>(".triage");
+  return el ? el.getBoundingClientRect() : null;
+}
+
+function hitDropTarget(x: number, y: number): DragDropTarget {
+  if (showClearEntry) {
+    const rect = triageRect();
+    if (rect && insideRect(x, y, rect)) return "none";
+  }
   for (const { q, rect } of quadRects()) {
-    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return q;
+    if (insideRect(x, y, rect)) return q;
   }
   return null;
 }
 
-function markTarget(q: QuadrantId | null) {
+/** 拖拽悬停折叠待归类时的临时展开：只切 DOM class，不写 triageCollapsed 偏好；拖拽结束恢复。 */
+function previewTriageExpanded(expanded: boolean) {
+  const section = app.querySelector<HTMLElement>(".triage");
+  if (!section) return;
+  section.classList.toggle("collapsed", !expanded);
+  section
+    .querySelector<HTMLButtonElement>("[data-toggle-triage]")
+    ?.setAttribute("aria-expanded", String(expanded));
+}
+
+function markTarget(target: DragDropTarget) {
   for (const el of app.querySelectorAll<HTMLElement>(".quad")) {
-    el.classList.toggle("drop-target", Boolean(q) && el.dataset.q === q);
+    el.classList.toggle("drop-target", Boolean(target) && target !== "none" && el.dataset.q === target);
   }
+  const triage = app.querySelector<HTMLElement>(".triage");
+  triage?.classList.toggle("drop-target", target === "none");
 }
 
 function preventTouch(event: TouchEvent) {
@@ -793,9 +925,25 @@ function moveGhost() {
   const x = drag.lastX - drag.grabX;
   const y = drag.lastY - drag.grabY;
   drag.ghost.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.02)`;
-  const q = hitQuadrant(drag.lastX, drag.lastY);
-  drag.target = q;
-  markTarget(q);
+  const target = hitDropTarget(drag.lastX, drag.lastY);
+  drag.target = target;
+  markTarget(target);
+
+  // 悬停在折叠的待归类标题上约 0.3 秒：自动展开列表，让用户看到投放区域。
+  if (target === "none" && triageCollapsed) {
+    if (drag.dwellTimer === null) {
+      drag.dwellTimer = window.setTimeout(() => {
+        if (!drag?.active || drag.target !== "none") return;
+        drag.dwellTimer = null;
+        drag.dwellExpanded = true;
+        previewTriageExpanded(true);
+        markTarget("none");
+      }, 320);
+    }
+  } else if (drag.dwellTimer !== null) {
+    window.clearTimeout(drag.dwellTimer);
+    drag.dwellTimer = null;
+  }
 }
 
 function endDrag(commit: boolean) {
@@ -803,6 +951,8 @@ function endDrag(commit: boolean) {
   const d = drag;
   const ghost = d.ghost;
   document.removeEventListener("touchmove", preventTouch);
+  if (d.dwellTimer !== null) window.clearTimeout(d.dwellTimer);
+  if (d.dwellExpanded) previewTriageExpanded(false);
   document.documentElement.classList.remove("qd-dragging");
   markTarget(null);
   d.row.classList.remove("is-dragging");
@@ -813,7 +963,14 @@ function endDrag(commit: boolean) {
   window.setTimeout(() => {
     suppressClick = false;
   }, 400);
-  if (commit && d.target && d.target !== d.from) void moveTask(d.id, d.target);
+  if (commit && d.target) {
+    const action = dragCommitAction(d.from, d.target, showClearEntry);
+    if (action === "clear") {
+      void clearTask(d.id);
+    } else if (action === "move" && d.target !== "none") {
+      void moveTask(d.id, d.target);
+    }
+  }
 }
 
 function bindDrag() {
@@ -824,7 +981,7 @@ function bindDrag() {
     if (target.closest("[data-done]")) return;
     const row = target.closest<HTMLElement>(".task");
     if (!row?.dataset.taskId) return;
-    const from = (row.dataset.q || null) as QuadrantId | null;
+    const from = (row.dataset.q || "none") as QuadrantId | "none";
     drag = {
       id: row.dataset.taskId,
       from,
@@ -835,6 +992,8 @@ function bindDrag() {
       lastY: event.clientY,
       row,
       timer: null,
+      dwellTimer: null,
+      dwellExpanded: false,
       active: false,
       ghost: null,
       grabX: 0,
@@ -894,6 +1053,7 @@ function bindAppEvents() {
     if (target.closest("[data-toggle-triage]")) {
       triageCollapsed = !triageCollapsed;
       render();
+      void persistTriageCollapsed();
       return;
     }
     const addEl = target.closest<HTMLElement>("[data-add]");

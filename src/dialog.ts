@@ -4,16 +4,17 @@ import "./panel.css";
 import type { Data } from "@nexttodo/plugin";
 import { gridHtml } from "./picker";
 import {
+  normalizeConfig,
   normalizeState,
   taskWritable,
   type DataTask,
   type Lang,
   type QuadState,
   type QuadrantId,
-  namesFromConfig,
   type QuadrantNameMap,
 } from "./model";
 import { STORE_CONFIG, STORE_SKIP, STORE_STATE, syncAfterChange, trackedStorageSet, writeQuadrant } from "./sync";
+import { QuadrantCommandError, prepareClearToUnsorted, quadrantCommandText } from "./quadrant-command";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const args = (nt.context.args && typeof nt.context.args === "object" && !Array.isArray(nt.context.args)
@@ -25,7 +26,8 @@ let title = typeof args.title === "string" ? args.title : "";
 const flash = typeof args.flash === "string" ? args.flash : "";
 let lang: Lang = nt.context.language === "en" ? "en" : "zh";
 let state: QuadState = {};
-let names: QuadrantNameMap = namesFromConfig(null);
+let names: QuadrantNameMap = normalizeConfig(null).names;
+let showClearEntry = true;
 let currentData: Data | null = null;
 let currentTask: DataTask | null = null;
 let loaded = false;
@@ -47,9 +49,11 @@ async function toast(message: string) {
 async function load() {
   try {
     const [data, raw, cfg] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get(STORE_CONFIG)]);
+    const config = normalizeConfig(cfg);
     currentData = data;
     state = normalizeState(raw);
-    names = namesFromConfig(cfg);
+    names = config.names;
+    showClearEntry = config.showClearEntry;
     const task = (data.tasks ?? []).find((item) => String(item.id) === taskId);
     currentTask = task ?? null;
     if (task) title = task.title;
@@ -94,7 +98,10 @@ function render() {
     <div class="dlg-task">${esc(title || t("未命名事项", "Untitled"))}</div>
     <p class="dlg-sub">${esc(t("点一格，马上归位；拿不准就暂不归类，之后在详情里还能选。", "Tap one to file it now; or leave it unsorted and choose later in its details."))}</p>
     ${gridHtml(current, lang, names)}
-    <div class="dlg-foot"><button class="dlg-skip" type="button" id="skip-recent">${esc(t("跳过", "Skip"))}</button><button class="dlg-skip" type="button" id="skip">${esc(t("暂不归类", "Leave unsorted"))}</button></div>
+    <div class="dlg-foot">
+      ${current && showClearEntry ? `<button class="dlg-skip dlg-clear" type="button" id="clear-q">${esc(t("清回待归类", "Clear to unsorted"))}</button>` : ""}
+      <button class="dlg-skip" type="button" id="skip-recent">${esc(t("跳过", "Skip"))}</button><button class="dlg-skip" type="button" id="skip">${esc(t("暂不归类", "Leave unsorted"))}</button>
+    </div>
   </div>`;
 }
 
@@ -124,6 +131,34 @@ async function choose(quadrant: QuadrantId) {
   }
 }
 
+async function clearToUnsorted() {
+  if (busy || !taskId) return;
+  if (!(taskId in state)) return;
+  busy = true;
+  try {
+    await prepareClearToUnsorted(taskId);
+    const next = { ...state };
+    delete next[taskId];
+    state = next;
+    // 与 agent 的 none、拖拽清回走同一对账路径：星标、日历标记随撤。
+    await syncAfterChange();
+    await nt.ui.close({ cleared: true, message: t("已清回待归类", "Moved back to Unsorted") });
+  } catch (err) {
+    busy = false;
+    const message =
+      err instanceof QuadrantCommandError
+        ? quadrantCommandText(err.code, lang, taskId)
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    await toast(
+      message === "write budget"
+        ? t("写入太频繁，请稍后再试", "Too many writes; try again in a moment")
+        : message,
+    );
+  }
+}
+
 async function skipRecent() {
   if (busy) return;
   busy = true;
@@ -146,6 +181,10 @@ async function skipRecent() {
 
 app.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
+  if (target.closest("#clear-q")) {
+    void clearToUnsorted();
+    return;
+  }
   if (target.closest("#skip-recent")) {
     void skipRecent();
     return;

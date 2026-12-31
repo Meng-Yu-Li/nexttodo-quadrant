@@ -88,6 +88,42 @@ label.settings-widget:has(input:enabled) {
   accent-color: var(--nt-primary);
 }
 
+.settings-group-title {
+  margin: 20px 0 4px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.settings-switch-row {
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.settings-switch-text {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 3px;
+}
+
+.settings-switch-text strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.settings-desc {
+  color: var(--nt-text-variant);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.settings-switch-row nt-switch {
+  flex: none;
+  margin-top: 2px;
+}
+
 .settings-row {
   display: flex;
   align-items: center;
@@ -320,6 +356,37 @@ label.settings-widget:has(input:enabled) {
   max-height: 36vh;
   max-height: 36dvh;
   overflow: hidden;
+}
+
+.triage-body {
+  position: relative;
+}
+
+/* 拖拽悬停待归类：整块主色描边 + 居中「松开清回」提示；折叠时同样覆盖标题栏 */
+.triage.drop-target .triage-body {
+  box-shadow: inset 0 0 0 2px var(--nt-primary);
+  border-radius: var(--nt-radius);
+}
+
+.triage-drop-hint {
+  position: absolute;
+  inset: 6px;
+  z-index: 4;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nt-radius);
+  border: 2px dashed var(--nt-primary);
+  background: color-mix(in srgb, var(--nt-primary) 12%, var(--nt-surface));
+  color: var(--nt-primary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.triage.drop-target .triage-drop-hint {
+  display: flex;
 }
 
 .triage .q-list {

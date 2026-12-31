@@ -1,13 +1,13 @@
 {
   "name": "nexttodo-plugin-quadrant",
-  "version": "1.11.16",
+  "version": "1.13.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "nexttodo-plugin dev",
     "build": "tsc && nexttodo-plugin build",
     "check": "nexttodo-plugin check",
-    "test": "npm run build && node tests/card.mjs"
+    "test": "npm run build && node tests/unit.mjs && node tests/card.mjs"
   },
   "devDependencies": {
     "@nexttodo/plugin": "1.7.0",

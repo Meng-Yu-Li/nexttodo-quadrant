@@ -10,14 +10,13 @@ import {
   isQuadrantId,
   itemsByQuadrant,
   normalizeState,
+  quadrantChangeError,
   quadrantOf,
-  taskWritable,
   todayStr,
   unsortedItems,
   type DataTask,
   type Lang,
   type QuadrantId,
-  type QuadState,
   type TaskInfo,
   type QuadrantNameMap,
 } from "./model";
@@ -25,9 +24,9 @@ import {
   STORE_STATE,
   getSyncStatus,
   syncAfterChange,
-  trackedStorageSet,
   writeQuadrant,
 } from "./sync";
+import { quadrantCommandText } from "./quadrant-command";
 
 type Args = { [key: string]: Json };
 
@@ -104,13 +103,6 @@ async function handleList(args: Args): Promise<Json> {
   };
 }
 
-function withoutQuadrant(state: QuadState, taskId: string): QuadState {
-  if (!(taskId in state)) return state;
-  const next: QuadState = { ...state };
-  delete next[taskId];
-  return next;
-}
-
 async function handleAssign(args: Args): Promise<Json> {
   const taskId = typeof args.task_id === "string" ? args.task_id.trim() : typeof args.task_id === "number" ? String(args.task_id) : "";
   if (!taskId) throw new Error(t("缺少 task_id。", "task_id is required."));
@@ -123,23 +115,13 @@ async function handleAssign(args: Args): Promise<Json> {
   const [data, rawState, rawConfig] = await Promise.all([nt.data(), nt.storage.get(STORE_STATE), nt.storage.get("qd.config")]);
   const state = normalizeState(rawState);
   const task: DataTask | undefined = (data.tasks ?? []).find((item) => String(item.id) === taskId);
-  if (!task) {
-    throw new Error(t(`找不到事项 ${taskId}，可能已被删除。`, `Task ${taskId} was not found; it may have been deleted.`));
-  }
-  if (task.status === "done" || task.status === "dropped") {
-    throw new Error(t("这个事项已经完成或已放弃，不能再改象限。", "This task is done or dropped; its quadrant can't be changed."));
-  }
-  if (!taskWritable(data, task)) {
-    throw new Error(t("这个事项在只读共享的文件夹里，改不了。", "This task is in a read-only shared folder and can't be changed."));
-  }
+  if (!task) throw new Error(quadrantCommandText("task-not-found", lang(), taskId));
+  const errorCode = quadrantChangeError(data, task);
+  if (errorCode) throw new Error(quadrantCommandText(errorCode, lang(), taskId));
 
   const before = quadrantOf(state, taskId);
-  if (target === null) {
-    const next = withoutQuadrant(state, taskId);
-    if (next !== state) await trackedStorageSet(STORE_STATE, next);
-  } else {
-    await writeQuadrant(taskId, target);
-  }
+  // null（none）走与界面「清回待归类」相同的写入口：删掉 qd.state 的 key，再由对账撤星标/日历标记。
+  await writeQuadrant(taskId, target === null ? "none" : target);
 
   // 等一次对账：小标签与未来 7 天的日历标记要在返回前写完。
   try {

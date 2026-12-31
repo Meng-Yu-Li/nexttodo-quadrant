@@ -3,10 +3,12 @@ import { buildCard, CARD_NAME, cardUpdate } from "./card";
 import {
   addDays,
   analyze,
+  isQuadrantId,
   normalizeConfig,
   normalizeState,
   todayStr,
   withQuadrant,
+  withoutQuadrant,
   type QuadrantId,
 } from "./model";
 
@@ -578,10 +580,20 @@ export function startBackgroundSync(): () => void {
 
 /* ───────────────────────── 给页面、详情面板和 agent 共用 ───────────────────────── */
 
+/** 写象限的目标：q1–q4 归格；"none"/null/undefined 清回待归类（删掉 qd.state 里的 key）。 */
+export type QuadrantTarget = QuadrantId | "none" | null | undefined;
+
 /** 读最新的 qd.state、改一个事项的象限并存回；返回是否真的变了。 */
-export async function writeQuadrant(taskId: string, quadrant: QuadrantId): Promise<boolean> {
+export async function writeQuadrant(taskId: string, quadrant: QuadrantTarget): Promise<boolean> {
   const raw = await nt.storage.get(STORE_STATE);
   const state = normalizeState(raw);
+  if (quadrant === "none" || quadrant == null) {
+    if (!(taskId in state)) return false;
+    ensureBudget();
+    await trackedStorageSet(STORE_STATE, withoutQuadrant(state, taskId));
+    return true;
+  }
+  if (!isQuadrantId(quadrant)) throw new Error(`invalid quadrant: ${String(quadrant)}`);
   if (state[taskId] === quadrant) return false;
   ensureBudget();
   await trackedStorageSet(STORE_STATE, withQuadrant(state, taskId, quadrant));

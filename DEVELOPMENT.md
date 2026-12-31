@@ -9,6 +9,7 @@
 - `npm run build`：`tsc && nexttodo-plugin build`，产出 `dist/plugin.zip`
 - `npm run check -- --strict`：按官方规范检查
 - `npm test` 构建后先跑 `tests/unit.mjs`（qd.config 新开关默认值、`withoutQuadrant` 删 key、watch 永久跳过守卫，用构建后的 `watch.html` 在 vm 中验证），再跑 `tests/card.mjs`，用内存中的宿主接口验证打包后的后台与页面脚本。模拟卡片已保存但桌面绘制中断，检查补画、快速退回桌面、失败重试和普通对账去重；含 `assign` 的 `none` 清回路径（删 `qd.state` key、星标换中性待归类标、日历标记撤销、重复清回 no-op）。同时验证看板使用系统字体、不检查和加载宿主异步字体，首屏直接显示文字。
+- 构建后运行 `node tests/widget-bench.mjs`，可追加本地构建的 `background.html` 路径。模拟 4,000 条事项和 600 个文件夹，预热后测 7 次 `card.refresh`，验证每格 1,000 项。数据从内存直接返回，不计设备通信、位图和桌面绘制。
 
 ## 代码结构
 
@@ -28,7 +29,9 @@
 | `src/picker.ts` / `src/panel.css` | 详情面板、菜单弹窗、选格对话框共用的小组件与样式 |
 | `src/style.css` | 主页面样式 |
 
-## 扩展点（接口 1.7）
+## 扩展点（最低接口 1.7，SDK 1.8.0）
+
+按[开发指南](https://juniexd.github.io/NextTodo/guide/plugins#card-buttons)，卡片事件从 1.7 起可用。1.8.0 的 `Folder.archived_at` 为可选字段，旧宿主没有时照常显示未暂停事项。权限仍为 `read`、`write`。
 
 - `pages`: `quadrant` → `index.html`
 - `panels`: `quadrant` at `detail` → `detail.html`；`watch-next` at `next`、`watch-folder` at `folder` → `watch.html`（隐形，高度 0）
@@ -43,7 +46,7 @@
 ## 数据
 
 - `qd.state`：`{ [taskId]: "q1" | "q2" | "q3" | "q4" }`；没有记录就是「待归类」（不再视为 `q4`），标题后小标签显示「待归类」（中性色，rank 5，排在四格之后），日历标记跳过，四象限页顶部单独列出。页面、详情面板、选格对话框、后台读写前都先 `nt.storage.get` 再合并写回。
-- `qd.config` 保存 `sync`、`widgetEnabled`、`widgetTitles`、`defaultSkip`、`showClearEntry`、`triageCollapsed` 和四组中英文名称 `names`。只有 `widgetEnabled === true` 才启用小组件。旧配置缺少该字段时按关闭处理，无需改写存储。`sync` 只控制星标与日历标记，`widgetTitles` 控制卡片和读屏摘要是否包含事项标题，这两个偏好默认开启。`defaultSkip` 仅在显式 `true` 时永久跳过新建弹窗（默认关，不影响一次性 `qd.skip`）；`showClearEntry` 仅在显式 `false` 时隐藏详情/菜单/选格弹窗的「清回待归类」入口（默认显示）；`triageCollapsed` 仅在显式 `false` 时默认展开，首启默认折叠，手动切换后写回同一字段。改名保留 q1–q4 ID、颜色和排序。
+- `qd.config` 保存 `sync`、`widgetEnabled`、`widgetTitles`、`widgetComplete`、`defaultSkip`、`showClearEntry`、`triageCollapsed` 和四组中英文名称 `names`。只有 `widgetEnabled === true` 才启用小组件。旧配置缺少该字段时按关闭处理，无需改写存储。`sync` 只控制星标与日历标记，`widgetTitles` 控制卡片和读屏摘要是否包含事项标题，`widgetComplete` 控制标题旁的完成按钮；标记同步、显示标题和直接勾选默认开启。`defaultSkip` 仅在显式 `true` 时永久跳过新建弹窗（默认关，不影响一次性 `qd.skip`）；`showClearEntry` 仅在显式 `false` 时隐藏详情/菜单/选格弹窗的「清回待归类」入口（默认显示）；`triageCollapsed` 仅在显式 `false` 时默认展开，首启默认折叠，手动切换后写回同一字段。改名保留 q1–q4 ID、颜色和排序。
 - `qd.prompted`：`{ [taskId]: number }`，已经弹过选格框的事项，避免重复打扰；监听面板启动时清掉已不在的事项。
 - `qd.skip`：点击「跳过」的时刻（毫秒）。创建时间（`created_at`，缺失时退回 `updated_at`）在点击时刻之前的待归类事项都不再弹选格框，保持待归类；点击之后新建的照常询问。
 - 1.8.1 起不再读取或取下任何指令标签（`#Q1`、`#重要不紧急` 等都只是普通标签）；也不再回填 Q4（不写 `qd.meta`），没记录的事项就是「待归类」。
@@ -55,11 +58,11 @@
 
 ## 小组件
 
-- `publishCard()` 在排队和读卡后重读设置。关闭时只在 `quadrant` 已发布的情况下用 `nt.cards.set("quadrant", null)` 撤卡，取消补画，保留事项、配置和归类。旧卡片的 `card.action` 和 `card.refresh` 无法完成事项或重新发布卡片。当前卡片是从看板生成的展示数据，恢复时从最新数据重新生成。
-- `readBoard()` 在一次对账中只读一次事项、归类和配置。标题小标签、日历标记和卡片共用 `analyze()` 返回的结果。卡片写入和标记写入可以各自成功，互不依赖。
-- `publishCard()` 按请求顺序处理同一实例的卡片，普通对账只写有变化的内容。后台的 `card.action` 和 `card.refresh` 都返回 `refreshCard()` 的完整 Promise，手机临时启动的后台可以等到写卡结束。
-- Android 可能已保存最新卡片，桌面仍停在旧图。宿主[按内容判断是否重画](https://github.com/JunieXD/NextTodo/blob/v1.5.1342/apps/android/app/src/main/java/cn/juniexd/nexttodo/widget/CardWidget.kt#L216-L222)，[按 HTML、尺寸等复用图片](https://github.com/JunieXD/NextTodo/blob/v1.5.1342/apps/android/app/src/main/java/cn/juniexd/nexttodo/widget/CardPicture.kt#L60-L81)。打开或恢复 Android 看板、点击「刷新」及收到宿主刷新事件时，已有卡片时，`cardUpdate()` 递增根元素的 `qd-redraw-N` 类名。普通对账忽略该标记，避免自身写入触发回写。成功写入才清除补画请求。插件无法确认桌面最终是否绘制完成。
-- 卡片预览待归类第一条和每格前三条，标题按长度截断并转义。按接口 1.7 限制，HTML 最多 16 KiB，CSS 最多 8 KiB，读屏文本最多 200 个字符。关闭标题时从源数据生成纯计数卡片，HTML 和读屏文本都不包含事项标题。
+- [四种显示效果](docs/widget-1.12.0.png)来自浏览器模拟数据。宿主的[卡片规范](https://juniexd.github.io/NextTodo/guide/plugins#card-design)要求 HTML ≤ 16 KiB、CSS ≤ 8 KiB、读屏文本 ≤ 200 字、数值 ≤ 12 字。手机无法出图时可用总数和各组摘要。隐藏标题时，所有字段都不携带事项标题或完成动作。
+- `cardPreview()` 按看板顺序统计并截取待归类首条和每格前三条。仅小组件跳过暂停、[归档及子目录](https://github.com/JunieXD/NextTodo/blob/v1.6.1425/docs/design.md#归档)、隐藏或不在文件夹树的插件内容。等待中和只读内容可见但不能勾选。未改动 `qd.state`、看板及标记的筛选规则。
+- 点击时后台重读数据和设置。只处理仍出现在可写预览里的动作，匹配 ID、格子、预览位置、更新时间以及重复事项的日期与完成次数。同一动作并发只提交一次。完成后等 `nt.cards.set` 返回，再以这份数据启动标记同步，宿主回执不等待标记。下一次后台对账可补上被系统暂停的标记操作。
+- `publishCard()` 串行读卡，写入前重新核对开关。关闭时仅撤下已存在的 `quadrant` 卡片。内容有变立即写入完整卡片。页面打开、恢复前台、分钟对账和宿主 `card.refresh` 没有变化就不写。Android 手动刷新内容未变化时更新根元素的 `qd-redraw-N`，并发请求复用期间成功的写入。失败留给下次对账，不安排 5 秒补画。
+- Android 宿主[生成按钮坐标](https://github.com/JunieXD/NextTodo/blob/v1.6.1425/apps/android/app/src/main/java/cn/juniexd/nexttodo/widget/CardPicture.kt#L159-L172)，再[分别设置图片和按钮](https://github.com/JunieXD/NextTodo/blob/v1.6.1425/apps/android/app/src/main/java/cn/juniexd/nexttodo/widget/CardWidget.kt#L330-L353)。若桌面保留旧图却已经换上新动作，插件无法知道用户看见的内容。建议关闭直接勾选并在看板操作，见[此前复现记录](ANDROID-WIDGET.md)。
 
 ## 写入与限流
 
@@ -80,7 +83,7 @@
 
 9. 在设置中开启「启用桌面小组件」并保存，再添加「插件卡片 → 四象限」，检查数量、标题、空态与「刷新」。改名、拖动、完成事项后核对卡片。关闭「标记」后再切换「在小组件中显示事项标题」，确认计数正常更新，且隐藏时卡片与读屏摘要都没有标题。
 10. 在 Android 上退出前台后点击「刷新」，检查后台处理完成后小组件的显示。在电脑上分别检查菜单栏小窗和桌面小组件。
-11. 在 Android 上勾选完成后立即回桌面，不调整组件尺寸。若仍显示原事项，分别测试点「刷新」、点卡片进入四象限再返回桌面。保持事项不变再等一个后台周期，确认没有重复写卡。
+11. 在 Android 上仅用测试数据验证手动刷新和退到桌面后的最终画面。若桌面内容与看板不符，停止点击完成按钮。关闭直接勾选，确认仍可看到标题、刷新和打开看板。
 
 12. 在 Android 小组件上点事项圆圈，核对归类和待归类计数、后续事项补位、只读项、重复项连点、点击文字跳转及窄屏裁剪。
 13. 在 Android 上选用与 WebView 默认字体明显不同的手机字体，从「接下来」和文件夹反复切到四象限。检查筛选栏、象限名、事项标题和数字是否立即出现、不再先闪空白框架，也不在随后变换字形。切回默认字体再测。
@@ -92,6 +95,7 @@
 ## 更新记录
 
 - **1.13.0** 在 1.12.0 的「清回待归类」开关上增加拖拽投放：自定义 pointer 拖拽的命中目标从四格扩大到待归类区（含折叠标题栏），新增 `DragDropTarget`/`dragCommitAction` 决策纯函数与 `clearTask()` 提交；拖拽中待归类高亮并显示投放提示，折叠态 dwell 320ms 自动展开。清回校验、删 key、对账、toast 抽为共享模块 `src/quadrant-command.ts`（`prepareClearToUnsorted`），agent `assign:"none"`、详情/⋮ 菜单/选格弹窗与拖拽共用同一链路；`showClearEntry` 关闭时待归类不命中、不高亮、松手无动作。`tests/unit.mjs` 覆盖投放决策与统一校验，`tests/card.mjs` 增补已完成/已放弃/只读事项的清回拦截。版本 1.12.0 → 1.13.0。
+- **1.12.0** 使用 SDK 1.8.0，保留接口 1.7。加入可单独关闭的桌面勾选、归档过滤和总数摘要。复用文件夹索引，合并并发手动刷新，移除自动补画，优化中等高度的小组件。尚待真机核对实际桌面换图。
 - **1.12.0** 对应 issue #2 的三项设置：新增「新建时默认不弹窗选格」（`qd.config.defaultSkip`，默认关；开启后新事项留在待归类，可手动归类，不影响一次性跳过与去重）、「显示『清回待归类』入口」（`qd.config.showClearEntry`，默认开；详情、⋮ 菜单、选格弹窗新增清回入口，`writeQuadrant` 支持 `none`/`null`/`undefined` 删 key，与 agent `assign:"none"` 走同一对账路径，星标换中性待归类标、日历标记撤销）、「默认折叠『待归类』列表」（`qd.config.triageCollapsed`，默认折叠，手动切换持久化并与设置开关双向同步）。设置页新增「新建与待归类」分组，中英文案齐备；`tests/unit.mjs` 覆盖配置默认值、删 key 与 watch 守卫，`tests/card.mjs` 增补 `assign none` 端到端断言。版本 1.11.16 → 1.12.0。
 - **1.11.16** 对照官方「习惯打卡」插件处理首屏字体：看板、设置页、详情面板和选格对话框不再引用宿主注入的异步字体 `--nt-font`，改用系统字体栈，并移除 Android 字体预热。避免 WebView 等待字体文件时把文字画成空白，以及字体到达后整页字形变换。
 

@@ -9,7 +9,7 @@ import {
   type QuadrantId,
   type QuadrantNameMap,
 } from "./model";
-import { STORE_CONFIG, STORE_STATE, syncAfterChange, writeQuadrant } from "./sync";
+import { STORE_CONFIG, STORE_STATE, requestSync, writeQuadrant } from "./sync";
 import { QuadrantCommandError, prepareClearToUnsorted, quadrantCommandText } from "./quadrant-command";
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -91,7 +91,7 @@ async function choose(quadrant: QuadrantId) {
     await writeQuadrant(taskId, quadrant);
     state = { ...state, [taskId]: quadrant };
     render();
-    await syncAfterChange();
+    await requestSync();
     const meta = currentLabel(quadrant, lang);
     await toast(lang === "zh" ? `已移到「${meta.replace(/^当前：/, "")}」` : `Moved to “${meta.replace(/^Now: /, "")}”`);
   } catch (err) {
@@ -117,7 +117,7 @@ async function clearToUnsorted() {
     state = next;
     render();
     // 与 agent 的 none、拖拽清回走同一对账路径：星标、日历标记随撤。
-    await syncAfterChange();
+    await requestSync();
     await toast(t("已清回待归类", "Moved back to Unsorted"));
   } catch (err) {
     const message =

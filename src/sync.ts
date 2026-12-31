@@ -1,5 +1,5 @@
 import type { Badge, Mark, PluginOp } from "@nexttodo/plugin";
-import { buildCard, CARD_NAME, cardUpdate } from "./card";
+import { buildCard, CARD_NAME, cardPreview, cardUpdate } from "./card";
 import {
   addDays,
   analyze,
@@ -166,63 +166,18 @@ type Board = Awaited<ReturnType<typeof readBoard>>;
 
 // 手机临时启动后台时，启动对账和 card.action 可能重叠。按请求顺序读卡、比较、写卡。
 let cardQueue = Promise.resolve();
-// 同时到达的启动对账、页面恢复和刷新事件共用一次成功写入。退避或写入失败时保留补画请求。
-let redrawPending = false;
-let cardPublished = false;
+// 手动刷新排队期间若已成功交付过同一内容，就不再多写一次。
+let publications = 0;
+let retryRedraw = false;
 
-// 各入口只为用户操作安排一次补画。定时对账、回到前台和补画本身都不续订。
-const REDRAW_DELAY = 5_000;
-let redrawTimer: ReturnType<typeof setTimeout> | undefined;
-let redrawOnHide = false;
-let redrawAfterChange = false;
-
-function cancelRedraw() {
-  if (redrawTimer !== undefined) clearTimeout(redrawTimer);
-  redrawTimer = undefined;
-  redrawOnHide = false;
-  redrawAfterChange = false;
-}
-
-function scheduleRedraw() {
-  if (!/Android/i.test(navigator.userAgent)) return;
-  if (redrawTimer !== undefined) clearTimeout(redrawTimer);
-  redrawOnHide = !document.hidden;
-  redrawTimer = setTimeout(() => {
-    redrawTimer = undefined;
-    redrawOnHide = false;
-    void requestSync({ redraw: true });
-  }, REDRAW_DELAY);
-}
-
-export function syncAfterChange() {
-  // 等本次对账读到开关后才启动定时器。期间退到桌面仍可提前补画。
-  if (/Android/i.test(navigator.userAgent)) {
-    cancelRedraw();
-    redrawAfterChange = true;
-    redrawOnHide = !document.hidden;
-  }
-  // task.* 和 changed 可能对应同一次编辑。先按实际内容去重，只在补画时强制换图。
-  return requestSync();
-}
-
-/** 最近一次变更还在等补画时，趁退到桌面再交一次，避免手机暂停定时器。 */
-export function redrawBeforeHide() {
-  if (!redrawOnHide) return false;
-  cancelRedraw();
-  void requestSync({ redraw: true });
-  return true;
-}
-
-function publishCard(source: Promise<Board>, forceRedraw = false): Promise<void> {
+function publishCard(source: Promise<Board>, redrawAt?: number): Promise<void> {
   // 后一份数据读取失败时，也要等前一次写入结束再放行队列。
   const next = Promise.allSettled([cardQueue, source]).then(async ([, result]) => {
     const saved = (await nt.cards.list()).find((entry) => entry.name === CARD_NAME)?.card;
     // 等待队列或读取卡片时，另一页面可能已关闭小组件。写入前按最新开关决定。
     const config = await readConfig();
     if (!config.widgetEnabled) {
-      cancelRedraw();
-      redrawPending = false;
-      cardPublished = false;
+      retryRedraw = false;
       if (saved) {
         ensureBudget();
         await trackedWrite(() => nt.cards.set(CARD_NAME, null));
@@ -232,50 +187,39 @@ function publishCard(source: Promise<Board>, forceRedraw = false): Promise<void>
     if (result.status === "rejected") throw result.reason;
     if (!result.value.config.widgetEnabled) return;
     const { data, language, analysis } = result.value;
-    if (redrawAfterChange) {
-      redrawAfterChange = false;
-      scheduleRedraw();
-    }
-    const card = cardUpdate(buildCard(data, analysis.active, config, language).card, forceRedraw, saved);
+    const redraw = retryRedraw || redrawAt === publications;
+    const card = cardUpdate(buildCard(data, analysis.active, config, language), redraw, saved);
     if (!card) return;
     ensureBudget();
     await trackedWrite(() => nt.cards.set(CARD_NAME, card));
-    cardPublished = true;
-    if (forceRedraw) redrawPending = false;
+    publications++;
+    retryRedraw = false;
   });
   cardQueue = next.catch(() => { /* 单次失败不阻断下次刷新 */ });
   return next;
 }
 
 /** 宿主等待这次刷新完成，无需等星标、日历对账。 */
-export async function refreshCard(): Promise<void> {
-  if (!(await readConfig()).widgetEnabled) {
-    cancelRedraw();
-    return;
-  }
-  // Keep this request's redraw requirement with its own queued write. A normal
-  // reconciliation already in flight must not consume it before this refresh runs.
-  scheduleRedraw();
-  const hasSavedCard = cardPublished
-    ? Promise.resolve(true)
-    : nt.cards.list().then((cards) => cards.some((entry) => entry.name === CARD_NAME));
-  return hasSavedCard.then((forceRedraw) => publishCard(readBoard(), forceRedraw)).catch((err) => {
-    // Preserve a failed redraw for the next ordinary reconciliation.
-    redrawPending = true;
+export async function refreshCard(manual = false): Promise<void> {
+  const redrawAt = manual && /Android/i.test(navigator.userAgent) ? publications : undefined;
+  if (!(await readConfig()).widgetEnabled) return;
+  try {
+    await publishCard(readBoard(), redrawAt);
+  } catch (err) {
+    // 失败后在下次对账重试，不依赖手机临时后台里的定时器。
+    if (redrawAt === publications) retryRedraw = true;
     throw err;
-  });
+  }
 }
 
-/** 重新核对当前预览和可写权限。过期按钮只补画，绝不按旧行号修改事项。 */
+/** 旧图上的动作也必须匹配最新的可操作预览和偏好。 */
 export async function completeFromCard(action: string): Promise<void> {
-  // 旧桌面图仍可能送来有效的事项 ID。停用后连有效按钮也不能修改事项。
-  const board = await readBoard();
-  if (!board.config.widgetEnabled) return;
-  const config = await readConfig();
+  const { data, analysis, config } = await readBoard();
   if (!config.widgetEnabled) return;
-  const { data, language, analysis } = board;
-  const task = buildCard(data, analysis.active, config, language).completions.get(action);
+  const task = cardPreview(data, analysis.active, config).completions.get(action);
   if (!task) return refreshCard();
+  const latest = await readConfig();
+  if (!latest.widgetEnabled || !latest.widgetTitles || !latest.widgetComplete) return;
   const occurrence = task.due?.repeat
     ? { due: task.due.date, completions: task.completions?.count ?? 0 }
     : undefined;
@@ -283,9 +227,10 @@ export async function completeFromCard(action: string): Promise<void> {
     op: "task.update", id: task.id, done: true, done_at: Date.now(), today: todayStr(),
     ...(occurrence ? { occurrence } : {}),
   }]);
-  // 回读宿主结果，重复事项可能已经进入下一期。卡片不能等标记的退避计时器。
-  await refreshCard();
-  await requestSync();
+  // 回读下一期和补位事项，等卡片写完就给宿主回执。标记同步复用这次读取，慢请求不阻塞按钮。
+  const next = readBoard();
+  await publishCard(next);
+  void requestSync(await next);
 }
 
 async function readSnapshot({ data, config, analysis }: Board): Promise<Snapshot> {
@@ -345,8 +290,7 @@ function measure(snap: Snapshot) {
 async function reconcileSignals(): Promise<{ badges: number; marks: number }> {
   // 同一份数据生成卡片和标记。两者独立运行，某一项暂不可用时另一项仍能更新。
   const board = readBoard();
-  const forceRedraw = redrawPending;
-  const [markers, card] = await Promise.allSettled([board.then(syncMarkers), publishCard(board, forceRedraw)]);
+  const [markers, card] = await Promise.allSettled([board.then(syncMarkers), publishCard(board)]);
   if (markers.status === "rejected") throw markers.reason;
   if (card.status === "rejected") {
     // 写入预算与宿主限流共用原有退避机制。单独的卡片错误留给下一次后台对账重试。
@@ -478,7 +422,7 @@ async function refreshPendingStatus() {
   }
 }
 
-function startRun(): Promise<void> {
+function startRun(published?: Board): Promise<void> {
   running = true;
   runPromise = (async () => {
     emit({ phase: "syncing", retryAt: null, reason: null });
@@ -487,7 +431,8 @@ function startRun(): Promise<void> {
         dirty = false;
         try {
           if (beforeSyncHook) await beforeSyncHook();
-          const out = await reconcileSignals();
+          const out = published ? await syncMarkers(published) : await reconcileSignals();
+          published = undefined;
           failures = 0;
           retryAt = 0;
           emit({ phase: "synced", badges: out.badges, marks: out.marks, pending: 0, retryAt: null, reason: null });
@@ -526,15 +471,14 @@ function startRun(): Promise<void> {
 }
 
 /** 立刻请求一次对账；若正在退避或正在跑，会先记下“还要再同步”并很快返回，由队列/定时器接手。 */
-export function requestSync({ redraw = false } = {}): Promise<void> {
-  redrawPending ||= redraw;
+export function requestSync(published?: Board): Promise<void> {
   dirty = true;
   if (running) return runPromise ?? Promise.resolve();
   if (Date.now() < retryAt) {
     void refreshPendingStatus();
     return Promise.resolve();
   }
-  return startRun();
+  return startRun(published);
 }
 
 /** 合并短时间内的多次触发（数据事件、changed 事件）。 */
@@ -547,7 +491,6 @@ export function requestSyncSoon(delay = 350) {
 }
 
 export function stopTimers() {
-  cancelRedraw();
   if (debounceTimer !== undefined) clearTimeout(debounceTimer);
   if (retryTimer !== undefined) clearTimeout(retryTimer);
   debounceTimer = undefined;
@@ -562,7 +505,7 @@ export function startBackgroundSync(): () => void {
     const debounced = debounceTimer !== undefined;
     if (debounceTimer !== undefined) clearTimeout(debounceTimer);
     debounceTimer = undefined;
-    if (document.hidden && (redrawBeforeHide() || !debounced)) return;
+    if (document.hidden && !debounced) return;
     void requestSync();
   };
   const onOnline = () => {

@@ -5,7 +5,11 @@ import vm from "node:vm";
 
 const dist = (file) => readFileSync(new URL("../dist/plugin/" + file, import.meta.url), "utf8");
 const manifest = JSON.parse(dist("plugin.json"));
-assert.equal(manifest.api, "1.7");
+assert.equal(manifest.api, "1.7", "卡片只要求 1.7，旧宿主可以没有 archived_at");
+const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
+assert.equal(pkg.devDependencies["@nexttodo/plugin"], "1.8.0");
+assert.equal(manifest.version, pkg.version);
+assert.ok(dist("index.html").includes("QUADRANT v" + manifest.version));
 assert.equal(manifest.cards.css, "cards.css");
 assert.ok(Buffer.byteLength(dist(manifest.cards.css)) <= 8192);
 const script = file => dist(file).match(/<script type="module">([\s\S]*?)<\/script>/)[1];
@@ -16,7 +20,7 @@ const config = { sync: false, widgetEnabled: true, names: { q1: { zh: "马上处
 function add(title, quadrant, date, status = "ready") {
   const number = tasks.length + 1;
   const id = String(number);
-  tasks.push({ title, number, id, status, due: date && { date } });
+  tasks.push({ title, number, id, status, updated_at: 1798000000000, due: date && { date } });
   if (quadrant) state[id] = quadrant;
 }
 add("整理资料", "q1");
@@ -90,13 +94,6 @@ const nt = {
 };
 
 const backgroundListeners = {};
-const redraws = new Set();
-function fireRedraw() {
-  assert.equal(redraws.size, 1);
-  const [cb] = redraws;
-  redraws.clear();
-  cb();
-}
 const dom = { hidden: false, addEventListener: (event, cb) => backgroundListeners[event] = cb };
 const warnings = [];
 const android = { userAgent: "Mozilla/5.0 (Linux; Android 15; wv)" };
@@ -104,11 +101,10 @@ vm.runInNewContext(code, {
   nt, window: dom, document: dom, navigator: android, console: { warn: (...args) => warnings.push(args) },
   setInterval(cb, ms) { assert.equal(ms, 60_000); tick = cb; },
   setTimeout(cb, ms) {
-    if (ms !== 5_000) return setImmediate(cb);
-    redraws.add(cb);
-    return cb;
+    assert.notEqual(ms, 5_000, "普通同步不应定时补写相同卡片");
+    return setImmediate(cb);
   },
-  clearTimeout(id) { if (!redraws.delete(id)) clearImmediate(id); },
+  clearTimeout: clearImmediate,
 });
 async function settle() {
   for (let n = 0; n < 4; n++) await flush();
@@ -139,11 +135,12 @@ const refresh = () => events["card.action"]({ card: "quadrant", action: "refresh
 await refresh(); // 冷启动时，事件和首次对账并发
 assert.equal(writes, 1);
 assert.equal(card.title, "四象限");
+assert.equal(card.value, "6 项");
 assert.equal((card.html.match(/class="pill"/g) || []).length, 4);
 assert.match(card.html, /data-action="refresh"/);
-assert.match(card.html, /马上处理.*提交设计稿.*准备评审.*确认交付时间.*预约体检.*回复邮件.*暂无事项/s);
+assert.match(card.html, /马上处理.*提交设计稿.*准备评审.*确认交付时间.*回复邮件.*暂无事项/s);
 assert.match(card.html, /阅读 &lt;笔记&gt; &amp; 整理书架/);
-assert.doesNotMatch(card.html, /整理资料|已完成|已放弃/);
+assert.doesNotMatch(card.html, /整理资料|已完成|已放弃|预约体检|data-action="done:6:/);
 assert.match(card.text, /待归类 \(1\).*马上处理 \(4\).*不重要不紧急 \(0\)/s);
 assert.deepEqual(badges, {});
 assert.deepEqual(marks, {});
@@ -162,7 +159,7 @@ assert.match(card.html, /整理资料/);
 tasks[0].title = "修订方案";
 await events["card.refresh"]();
 assert.match(card.html, /修订方案/);
-assert.match(card.html, /qd-redraw-\d+/, "explicit refresh must force a new Android picture even when card content changed");
+assert.doesNotMatch(card.html, /qd-redraw-/, "内容变化直接写入最新 HTML");
 tasks[0].title = "归档方案";
 events["task.updated"]();
 await settle();
@@ -171,7 +168,6 @@ const afterEdit = writes;
 await events.changed({ tasks: ["1"] });
 await events["task.updated"]();
 assert.equal(writes, afterEdit, "同一编辑的多条通知不能重复写卡");
-assert.equal(redraws.size, 1, "同一实例的连续通知共享最后一个补画定时器");
 
 // 模拟绘图中断。这里只能验证重新提交了卡片，真机桌面是否换图需另测。
 interruptDraw = true;
@@ -183,9 +179,8 @@ assert.equal(reads, beforeExit + 1, "Android 收到变更立即读取");
 dom.hidden = true;
 backgroundListeners.visibilitychange();
 await settle();
-assert.equal(reads, beforeExit + 2, "快速退回桌面追加一次对账");
-assert.equal(writes, writesAtExit + 2, "变更和提前补画各一次");
-assert.equal(redraws.size, 0, "提前补画后不能再留下定时补画");
+assert.equal(reads, beforeExit + 1, "退到桌面无需再读同一份事项");
+assert.equal(writes, writesAtExit + 1, "一次变更只交付一次卡片");
 assert.doesNotMatch(card.html, /准备评审/);
 assert.match(displayed, /准备评审/);
 interruptDraw = false;
@@ -194,6 +189,10 @@ backgroundListeners.visibilitychange();
 const latest = card;
 const { page, listeners } = openPage(android);
 await settle();
+assert.equal(writes, writesAtExit + 1, "恢复前台和打开页面不额外写卡");
+await Promise.all([refresh(), refresh()]);
+assert.equal(writes, writesAtExit + 2, "并发手动刷新只需一张新图");
+assert.match(card.html, /qd-redraw-\d+/);
 assert.equal(displayed, card.html);
 assert.doesNotMatch(displayed, /准备评审/);
 assert.equal(card.text, latest.text);
@@ -212,32 +211,16 @@ assert.equal(writes, afterOpen);
 page.hidden = false;
 listeners.visibilitychange();
 await settle();
-assert.equal(writes, afterOpen + 1);
-// 第一次交图被打断后，连点刷新只保留最后一次补画，补画自身不会再安排定时器。
-interruptDraw = true;
-await refresh();
-await refresh();
-assert.notEqual(displayed, card.html);
-interruptDraw = false;
-const beforeRepair = writes;
-fireRedraw();
-await settle();
-assert.equal(writes, beforeRepair + 1);
-assert.equal(displayed, card.html);
-assert.equal(redraws.size, 0);
-tick();
-await settle();
-assert.equal(writes, beforeRepair + 1, "空闲对账不重写相同卡片");
+assert.equal(writes, afterOpen);
 const beforeTap = card.html;
 await refresh();
 assert.notEqual(card.html, beforeTap);
 const beforeHostRefresh = card.html;
 await events["card.refresh"]();
-assert.notEqual(card.html, beforeHostRefresh);
-assert.equal(card.text, latest.text);
+assert.equal(card.html, beforeHostRefresh, "没有变化时无需为宿主跨日事件重写卡片");
 tick();
 await settle();
-assert.equal(writes, beforeRepair + 3);
+assert.equal(writes, afterOpen + 1);
 
 // 一次写入失败不应丢掉待补画请求。再次对账成功后仍要恢复正常去重。
 failCard = true;
@@ -245,10 +228,10 @@ await assert.rejects(refresh(), /simulated card error/);
 failCard = false;
 tick();
 await settle();
-assert.equal(writes, beforeRepair + 4);
+assert.equal(writes, afterOpen + 2);
 tick();
 await settle();
-assert.equal(writes, beforeRepair + 4);
+assert.equal(writes, afterOpen + 2);
 
 tasks[1].status = "ready";
 await actions.assign({ task_id: "9", quadrant: "q4" });
@@ -269,6 +252,7 @@ nt.context.language = "en";
 events.context();
 await settle();
 assert.equal(card.title, "Quadrant");
+assert.equal(card.value, "5 tasks");
 assert.match(card.html, /Unsorted.*Refresh.*Q1 · Now.*归档方案/s);
 
 // 某一种展示接口不可用时，其他展示仍能更新。
@@ -325,17 +309,23 @@ tasks[2].due.repeat = { every: 1 };
 add("收件箱");
 await refresh();
 assert.match(card.html, /aria-label="完成 确认 &quot;交付&quot; &amp; &lt;资料&gt;"/);
-assert.doesNotMatch(card.html, /data-action="done:2"/);
+assert.doesNotMatch(card.html, /data-action="done:2:/);
+const actionFor = (html, id) => html.match(new RegExp('data-action="(done:' + id + ':[^"]+)"'))[1];
+const first = actionFor(card.html, 1);
+const unsorted = actionFor(card.html, 4);
+await tap("done:1"); // 旧版按钮未附加分组和版本信息，不可直接完成。
 await tap("done:2");
 await tap("done:missing");
 await events["card.action"]({ card: "other", action: "done:1" });
 assert.deepEqual(applied, []);
-await Promise.all([tap("done:1"), tap("done:1")]);
+const beforeCompletion = reads;
+await Promise.all([tap(first), tap(first)]);
+assert.equal(reads, beforeCompletion + 2, "校验预览和完成后回读各一次，标记复用回读结果");
 assert.deepEqual(applied, ["1"]);
 assert.doesNotMatch(card.html, /交付/);
 assert.match(card.text, /马上处理 \(0\)/);
-await tap("done:1");
-await tap("done:4");
+await tap(first);
+await tap(unsorted);
 assert.match(card.text, /待归类 \(0\)/);
 const repeat = card.html.match(/data-action="(done:3:[^"]+)"/)[1];
 await tap(repeat);
@@ -347,7 +337,16 @@ tasks.length = 0;
 for (const id of Object.keys(state)) delete state[id];
 for (const q of ["q1", "q2", "q3", "q4", null]) {
   if (q) config.names[q] = { zh: "&".repeat(30) };
-  for (let i = 0; i < 5; i++) add("&".repeat(94) + "🚀<span data-action='bad'>".repeat(80), q);
+  for (let i = 0; i < 5; i++) {
+    add("&".repeat(94) + "🚀<span data-action='bad'>".repeat(80), q);
+    const task = tasks.at(-1);
+    const id = "019501fb-8aba-7000-8000-" + task.id.padStart(12, "0");
+    delete state[task.id];
+    task.id = id;
+    if (q) state[id] = q;
+    task.due = { date: today, repeat: { every: 1 } };
+    task.completions = { count: 123456789 };
+  }
 }
 await refresh();
 await refresh(); // 最长标题加上重绘标记仍需满足体积限制
@@ -357,6 +356,118 @@ assert.equal(card.text.split("\n").length, 5);
 assert.ok(card.html.isWellFormed() && card.text.isWellFormed());
 assert.equal((card.html.match(/data-action=/g) || []).length, 14);
 console.log("PASS packaged widget, direct completion, read-only tasks, repeated taps, recurring tasks, Android redraw, quick exit, refresh retry, deduplication, ordering, counts, privacy, languages, sync, limits");
+
+// 文件夹按层级生效。模拟旧图传来的动作，既不能按位置找另一条，也不能跨版本或权限执行。
+{
+  const handlers = {}, changes = [], deliveries = [];
+  const cfg = { widgetEnabled: true, sync: false };
+  const assignments = { a: "q1", b: "q1", c: "q2", d: "q3", e: "q4" };
+  const folders = [
+    { id: "project" }, { id: "child", parent_id: "project" },
+    { id: "private", plugin: { access: "hidden", plugins: "write" } },
+    { id: "view", plugin: { access: "view" } }, { id: "report", parent_id: "view" },
+    { id: "calendar", plugin: { access: "edit", show: ["calendar"] } },
+  ];
+  const data = {
+    user: { id: "me" }, folders, shares: [],
+    tasks: ["child", null, "private", "report", "calendar", null].map((folder_id, i) => ({
+      id: "abcdef"[i], number: i + 1, status: i === 5 ? "waiting" : "ready", updated_at: 1, folder_id,
+      title: ["项目任务", "根目录任务", "插件内部", "只读报告", "仅日历", "前置未完成"][i],
+    })),
+  };
+  let saved, holdMarker, holdWrite;
+  const host = {
+    context: { language: "zh" }, actions: { handle() {} },
+    on: (name, cb) => handlers[name] = cb,
+    storage: { get: async key => structuredClone(key === "qd.config" ? cfg : assignments) },
+    data: async () => structuredClone(data),
+    cards: {
+      list: async () => saved ? [{ name: "quadrant", card: saved }] : [],
+      set: async (_, value) => {
+        if (holdWrite) await holdWrite.promise;
+        deliveries.push(value);
+        saved = value;
+      },
+    },
+    apply: async ([op]) => {
+      changes.push(op.id);
+      data.tasks.find(task => task.id === op.id).status = "done";
+    },
+    badges: { list: async () => { if (holdMarker) await holdMarker.promise; return []; } },
+    marks: { list: async () => [] },
+  };
+  const view = { addEventListener() {} };
+  vm.runInNewContext(code, {
+    nt: host, navigator: { userAgent: "Windows" }, window: view, document: view,
+    setInterval() {}, setTimeout, clearTimeout, console,
+  });
+  const click = action => handlers["card.action"]({ card: "quadrant", action });
+  const update = () => handlers["card.refresh"]();
+  await settle();
+  await click("refresh");
+  assert.equal(deliveries.length, 1, "电脑刷新不应改写相同卡片");
+  assert.equal(saved.value, "4 项");
+  assert.doesNotMatch(JSON.stringify(saved), /插件内部|仅日历|done:[cdef]:/);
+  assert.match(saved.html, /等待 · 前置未完成.*只读报告/s);
+  const old = actionFor(saved.html, "a");
+  const second = actionFor(saved.html, "b");
+  folders[0].archived_at = 123;
+  await click(old);
+  assert.doesNotMatch(JSON.stringify(saved), /项目任务/);
+  assert.equal(saved.value, "3 项");
+  await click(second); // b 已补位，不能沿用之前的行。
+  folders[1].archived_at = 234;
+  delete folders[0].archived_at;
+  await update();
+  assert.equal(saved.value, "3 项");
+  delete folders[1].archived_at;
+  await update();
+  assert.equal(saved.value, "4 项");
+  assert.ok(saved.html.includes(old));
+  data.shares = [{ folder_id: "project", viewers: ["me"] }];
+  await click(old);
+  assert.doesNotMatch(saved.html, /done:a:/);
+  data.shares = [];
+  assignments.a = "q4";
+  await click(old);
+  const moved = actionFor(saved.html, "a");
+  assert.notEqual(moved, old);
+  data.tasks[0].updated_at++;
+  data.tasks[0].title = "新的项目任务";
+  await click(moved);
+  const renamed = actionFor(saved.html, "a");
+  data.tasks[0].status = "paused";
+  await click(renamed);
+  assert.doesNotMatch(JSON.stringify(saved), /项目任务/);
+  data.tasks[0].status = "ready";
+  cfg.widgetComplete = false;
+  await click(renamed);
+  assert.match(saved.html, /新的项目任务/);
+  assert.doesNotMatch(saved.html, /data-action="done:/);
+  assert.match(saved.html, /data-action="refresh"/);
+  cfg.widgetComplete = true;
+  cfg.widgetTitles = false;
+  await click(renamed);
+  assert.doesNotMatch(JSON.stringify(saved), /项目任务|根目录任务|只读报告|前置未完成|done:/);
+  assert.deepEqual(changes, []);
+  cfg.widgetTitles = true;
+  await update();
+  holdMarker = Promise.withResolvers();
+  holdWrite = Promise.withResolvers();
+  let acknowledged = false;
+  const response = click(actionFor(saved.html, "a")).then(() => { acknowledged = true; });
+  await settle();
+  assert.deepEqual(changes, ["a"]);
+  assert.equal(acknowledged, false, "写卡尚未返回，不应提前回执");
+  holdWrite.resolve();
+  await settle();
+  assert.equal(acknowledged, true, "卡片已交付，回执不应等待慢速标记接口");
+  holdMarker.resolve();
+  await response;
+  assert.equal(saved.value, "3 项");
+  assert.doesNotMatch(saved.html, /新的项目任务/);
+}
+console.log("PASS archive and restore, hidden and view folders, old targets, preview-only mode, write acknowledgement");
 
 // 编辑期间的 data 只更新内存，不得重建输入节点、反向写卡或重复轮询。
 {
@@ -474,23 +585,22 @@ console.log("PASS stale board read responses are ignored");
   });
   await settle();
   assert.deepEqual(history, ["card"]);
-  for (let i = 0; i < 46; i++) await local["card.refresh"]();
+  const manual = () => local["card.action"]({ card: "quadrant", action: "refresh" });
+  for (let i = 0; i < 46; i++) await manual();
   assert.equal(history.length, 47);
-  assert.deepEqual([...timers.values()], [5_000]);
+  assert.equal(timers.size, 0);
   sync = true;
   check();
   await settle();
   const lastCard = saved;
   assert.equal(history[47], "badge");
-  await assert.rejects(local["card.refresh"](), /write budget/);
+  await assert.rejects(manual(), /write budget/);
   hold.resolve();
   await settle();
   assert.equal(history.length, 48);
   assert.equal(saved, lastCard);
-  const [retryDraw] = timers.keys();
-  timers.delete(retryDraw);
   now += 5_000;
-  retryDraw();
+  check(); // 正常对账重试手动刷新，仍在额度窗口内则安排退避。
   await settle();
   assert.deepEqual([...timers.values()], [55_300]);
   assert.equal(history.length, 48);
@@ -595,7 +705,7 @@ console.log("PASS draft focus, read-only data events, 48-write rolling window, c
   cfg.widgetEnabled = true;
   await local["task.updated"]();
   assert.match(saved.get("quadrant").html, /刚刚改名/);
-  assert.equal(timers.size, 1);
+  assert.equal(timers.size, 0);
   holdList = Promise.withResolvers();
   const pending = tap("refresh");
   await settle();

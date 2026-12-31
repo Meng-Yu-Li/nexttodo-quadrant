@@ -443,6 +443,12 @@ label.settings-widget:has(input:enabled) {
   max-height: none;
 }
 
+/* 折叠只做视觉收起：列表保留在 DOM 中，保证数据事件刷新、拖拽命中与既有查询不受影响 */
+.triage.collapsed .q-list,
+.triage.collapsed .triage-hint {
+  display: none;
+}
+
 .triage.collapsed .q-cap {
   border-radius: var(--nt-radius);
 }

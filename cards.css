@@ -123,17 +123,20 @@
 
 .pill {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--nt-radius-button, 12px);
   background: var(--accent);
   color: var(--nt-on-primary);
 }
 
+.q1 .pill { color: var(--nt-error); background: var(--nt-error-container); }
 .q3 .pill { color: var(--nt-on-warn); }
+.q4 .pill { color: var(--nt-text); background: var(--nt-surface-high); }
 .short { display: none; }
 
 .counts .cell { justify-content: center; }
 .counts .cap { margin: 0; }
 .counts .cap .count { font-size: 1.3em; color: var(--nt-text); }
+.count { flex: none; }
 
 @container (min-width: 420px) {
   .board { font-size: 15px; gap: 8px; }
@@ -163,11 +166,15 @@
 }
 
 /* 手机小组件占满视口。矮屏先压缩行距，再只保留名称和数量。 */
-@media (max-height: 205px) {
-  .board { font-size: 12px; line-height: 1.3; gap: 4px; }
-  .grid { gap: 4px; }
-  .cell { padding-block: 1px; }
+@media (max-height: 320px) {
+  .board, .grid { gap: 4px; }
+  .cell { padding-block: 2px; }
   .cap { margin-bottom: 0; }
+}
+
+@media (max-height: 252px) {
+  .board { font-size: 12px; line-height: 1.3; }
+  .cell { padding-block: 1px; }
 }
 
 @media (max-height: 139px) {

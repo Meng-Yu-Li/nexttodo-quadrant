@@ -34,8 +34,6 @@ import {
   readConfig,
   requestSync,
   requestSyncSoon,
-  syncAfterChange,
-  redrawBeforeHide,
   setBeforeSyncHook,
   trackedApply,
   trackedStorageSet,
@@ -45,7 +43,6 @@ import { QuadrantCommandError, prepareClearToUnsorted, quadrantCommandText } fro
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const placeSettings = nt.context.place === "settings";
-const android = /Android/i.test(navigator.userAgent);
 const zh = () => lang === "zh";
 const t = (zhText: string, enText: string) => (zh() ? zhText : enText);
 const esc = (value: unknown) =>
@@ -424,12 +421,8 @@ function renderTriage(items: TaskInfo[]): string {
             collapsed ? t("展开待归类", "Expand unsorted") : t("收起待归类", "Collapse unsorted"),
           )}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
-        ${
-          collapsed
-            ? ""
-            : `<div class="q-list">${rows}</div>
-        <div class="triage-hint">${esc(t("拖到下面任一格，或点开事项在详情里选", "Drag into a quadrant below, or open a task and pick one"))}</div>`
-        }
+        <div class="q-list">${rows}</div>
+        <div class="triage-hint">${esc(t("拖到下面任一格，或点开事项在详情里选", "Drag into a quadrant below, or open a task and pick one"))}</div>
       </div>
     </nt-card>
   </section>`;
@@ -448,13 +441,18 @@ function renderSettingsPage(config: QuadConfig) {
       <strong>${esc(t("启用桌面小组件", "Enable home screen widget"))}</strong>
       <nt-switch id="widget-enabled" aria-label="${esc(t("启用桌面小组件", "Enable home screen widget"))}" aria-describedby="widget-warning"${config.widgetEnabled ? " checked" : ""}></nt-switch>
     </div>
-    <small id="widget-warning">${esc(t("小组件存在同步不及时等bug，等待后续更新", "The widget has known issues, including sync delays. Fixes are pending a future update."))}</small>
+    <small id="widget-warning">${esc(t("部分桌面可能保留旧图。如果显示与看板不一致，请关闭下方的直接勾选，在看板中完成事项。", "Some launchers can show an old image. If the widget differs from the board, turn off direct completion below and use the board."))}</small>
     <p class="settings-help">${esc(t("关闭并保存后，会撤下此账号的四象限卡片，停用刷新和勾选。看板、事项和归类保持不变。", "Turn off and save to remove the Quadrant card across your account and disable its buttons. Your board, tasks and assignments stay intact."))}</p>
     <label class="settings-widget">
       <input id="widget-titles" type="checkbox"${config.widgetTitles ? " checked" : ""}${config.widgetEnabled ? "" : " disabled"} />
       <span>${esc(t("在小组件中显示事项标题", "Show task titles in the widget"))}</span>
     </label>
     <p class="settings-help">${esc(t("其他能读取插件卡片的插件也能看到这些标题。关闭后，卡片只显示分组和数量。", "Other plugins that can read cards can see these titles too. Turn this off to show only group names and counts."))}</p>
+    <label class="settings-widget">
+      <input id="widget-complete" type="checkbox" aria-describedby="widget-complete-help"${config.widgetComplete ? " checked" : ""}${config.widgetEnabled && config.widgetTitles ? "" : " disabled"} />
+      <span>${esc(t("允许在小组件中直接勾选", "Complete tasks directly from the widget"))}</span>
+    </label>
+    <p class="settings-help" id="widget-complete-help">${esc(t("仅在显示标题时可用。关闭后仍可预览、刷新和打开看板。", "Requires visible titles. Turn off to keep previews, refresh and access to the board without completion buttons."))}</p>
     <h2 class="settings-group-title">${esc(t("新建与待归类", "New tasks & Unsorted"))}</h2>
     <div class="settings-widget settings-switch-row">
       <div class="settings-switch-text">
@@ -500,10 +498,16 @@ function renderSettingsPage(config: QuadConfig) {
   const widget = app.querySelector<HTMLElement & { checked?: boolean }>("#widget-enabled")!;
   const isEnabled = () => widget.checked ?? widget.hasAttribute("checked");
   const showTitles = app.querySelector<HTMLInputElement>("#widget-titles")!;
-  widget.addEventListener("change", () => {
+  const complete = app.querySelector<HTMLInputElement>("#widget-complete")!;
+  const updateOptions = () => {
     showTitles.disabled = !isEnabled();
+    complete.disabled = !isEnabled() || !showTitles.checked;
+  };
+  const onOptionChange = () => {
+    updateOptions();
     status.textContent = t("点击保存以应用更改", "Save to apply changes");
-  });
+  };
+  for (const option of [widget, showTitles, complete]) option.addEventListener("change", onOptionChange);
   const switchOn = (el: HTMLElement & { checked?: boolean }): boolean =>
     typeof el.checked === "boolean" ? el.checked : el.hasAttribute("checked");
   const defaultSkipSwitch = app.querySelector<HTMLElement & { checked?: boolean }>("#default-skip")!;
@@ -529,6 +533,7 @@ function renderSettingsPage(config: QuadConfig) {
       // 仅改名时不覆盖另一设备刚保存的开关和标题偏好。
       if (isEnabled() !== config.widgetEnabled) cfg.widgetEnabled = isEnabled();
       if (showTitles.checked !== config.widgetTitles) cfg.widgetTitles = showTitles.checked;
+      if (complete.checked !== config.widgetComplete) cfg.widgetComplete = complete.checked;
       if (switchOn(defaultSkipSwitch) !== config.defaultSkip) cfg.defaultSkip = switchOn(defaultSkipSwitch);
       if (switchOn(clearEntrySwitch) !== config.showClearEntry) cfg.showClearEntry = switchOn(clearEntrySwitch);
       if (switchOn(triageSwitch) !== config.triageCollapsed) cfg.triageCollapsed = switchOn(triageSwitch);
@@ -542,12 +547,14 @@ function renderSettingsPage(config: QuadConfig) {
       config = cfg;
       widget.toggleAttribute("checked", cfg.widgetEnabled);
       showTitles.checked = cfg.widgetTitles;
+      complete.checked = cfg.widgetComplete;
+      await requestSync();
       defaultSkipSwitch.toggleAttribute("checked", cfg.defaultSkip);
       clearEntrySwitch.toggleAttribute("checked", cfg.showClearEntry);
       triageSwitch.toggleAttribute("checked", cfg.triageCollapsed);
-      // 改象限名、开关小组件、切换是否显示标题都改变了卡片内容：和事项改动一样走 syncAfterChange，
-      // 让 Android 桌面收到强制重绘，而不是只做一次普通对账。
-      await syncAfterChange();
+      // 改象限名、小组件开关/标题/直接勾选都改变卡片内容：走 requestSync 强制对账刷新，
+      // 让 Android 桌面收到重绘，而不是只做一次普通对账。
+      await requestSync();
       for (const input of inputs) input.value = nameOf(input.dataset.name as QuadrantId);
       status.textContent = cfg.widgetEnabled ? t("已保存", "Saved") : t("已保存，桌面小组件已停用", "Saved. Widget disabled.");
     } catch {
@@ -555,7 +562,7 @@ function renderSettingsPage(config: QuadConfig) {
     } finally {
       widget.inert = false;
       controls.forEach(control => control.disabled = false);
-      showTitles.disabled = !isEnabled();
+      updateOptions();
     }
   });
 }
@@ -727,7 +734,7 @@ async function createTask(quadrant: QuadrantId, rawTitle: string) {
     adding = null;
     // 每一格都要明确记下来，不再有“默认 Q4”这回事。
     const saved = await persistQuadrant(id, quadrant);
-    await Promise.all([loadData(false), syncAfterChange()]);
+    await Promise.all([loadData(false), requestSync()]);
     await toast(
       saved
         ? t(`已加到「${name}」`, `Added to “${name}”`)
@@ -744,7 +751,7 @@ async function moveTask(taskId: string, quadrant: QuadrantId) {
   const saved = await persistQuadrant(taskId, quadrant);
   const name = nameOf(quadrant);
   try {
-    await Promise.all([loadData(false), syncAfterChange()]);
+    await Promise.all([loadData(false), requestSync()]);
     setActionStatus(
       saved
         ? t(`已移到「${name}」`, `Moved to “${name}”`)
@@ -767,7 +774,7 @@ async function clearTask(taskId: string) {
   busy = true;
   try {
     const { changed } = await prepareClearToUnsorted(taskId);
-    await Promise.all([loadData(false), syncAfterChange()]);
+    await Promise.all([loadData(false), requestSync()]);
     const message = changed
       ? t("已清回待归类", "Moved back to Unsorted")
       : t("事项已在待归类", "Already in Unsorted");
@@ -793,7 +800,7 @@ async function completeTask(taskId: string) {
     await trackedApply([
       { op: "task.update", id: taskId, done: true, done_at: Date.now(), today: todayStr() } as PluginOp,
     ]);
-    await Promise.all([loadData(false), syncAfterChange()]);
+    await Promise.all([loadData(false), requestSync()]);
     await toast(t("已完成", "Done"));
   } catch (err) {
     await toast(err instanceof Error ? err.message : String(err));
@@ -1120,7 +1127,7 @@ async function boot() {
   });
   onSyncStatus(() => refreshStatusNode());
   // 先交卡片，不让逐项格式化截止日期占用退到桌面前的绘制时间。
-  void requestSync({ redraw: android });
+  void requestSync();
   await loadConfig();
   await loadState();
   await loadData();
@@ -1136,11 +1143,9 @@ async function boot() {
     void updateContext();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      redrawBeforeHide();
-    } else {
+    if (!document.hidden) {
       scheduleReload();
-      void requestSync({ redraw: android });
+      void requestSync();
     }
   });
   window.addEventListener("online", () => {

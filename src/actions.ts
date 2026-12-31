@@ -23,10 +23,10 @@ import {
 import {
   STORE_STATE,
   getSyncStatus,
-  syncAfterChange,
+  requestSync,
   writeQuadrant,
 } from "./sync";
-import { quadrantCommandText } from "./quadrant-command";
+import { QuadrantCommandError, prepareClearToUnsorted, quadrantCommandText } from "./quadrant-command";
 
 type Args = { [key: string]: Json };
 
@@ -120,12 +120,25 @@ async function handleAssign(args: Args): Promise<Json> {
   if (errorCode) throw new Error(quadrantCommandText(errorCode, lang(), taskId));
 
   const before = quadrantOf(state, taskId);
-  // null（none）走与界面「清回待归类」相同的写入口：删掉 qd.state 的 key，再由对账撤星标/日历标记。
-  await writeQuadrant(taskId, target === null ? "none" : target);
+  if (target === null) {
+    // none（清回待归类）走与详情/⋮菜单/选格弹窗/拖拽相同的共享写入口：
+    // prepareClearToUnsorted 内部再次校验并删除 qd.state 的 key；
+    // 其 QuadrantCommandError 映射成与 agent 一致的中英文错误。
+    try {
+      await prepareClearToUnsorted(taskId);
+    } catch (err) {
+      if (err instanceof QuadrantCommandError) {
+        throw new Error(quadrantCommandText(err.code, lang(), taskId));
+      }
+      throw err;
+    }
+  } else {
+    await writeQuadrant(taskId, target);
+  }
 
   // 等一次对账：小标签与未来 7 天的日历标记要在返回前写完。
   try {
-    await syncAfterChange();
+    await requestSync();
   } catch {
     /* 对账自己会退避重试；象限已经存好了 */
   }

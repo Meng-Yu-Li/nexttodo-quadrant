@@ -13,7 +13,7 @@ import {
   type QuadrantId,
   type QuadrantNameMap,
 } from "./model";
-import { STORE_CONFIG, STORE_SKIP, STORE_STATE, syncAfterChange, trackedStorageSet, writeQuadrant } from "./sync";
+import { STORE_CONFIG, STORE_SKIP, STORE_STATE, requestSync, trackedStorageSet, writeQuadrant } from "./sync";
 import { QuadrantCommandError, prepareClearToUnsorted, quadrantCommandText } from "./quadrant-command";
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -114,7 +114,7 @@ async function choose(quadrant: QuadrantId) {
     }
     await writeQuadrant(taskId, quadrant);
     state = { ...state, [taskId]: quadrant };
-    await syncAfterChange();
+    await requestSync();
     const name = names[quadrant][lang];
     const message = lang === "zh" ? `已放进「${name}」` : `Filed under “${name}”`;
     // 把提示交给监听面板：还有下一个框时作为半透明、可点穿的浮层显示在下一个框里；
@@ -141,7 +141,7 @@ async function clearToUnsorted() {
     delete next[taskId];
     state = next;
     // 与 agent 的 none、拖拽清回走同一对账路径：星标、日历标记随撤。
-    await syncAfterChange();
+    await requestSync();
     await nt.ui.close({ cleared: true, message: t("已清回待归类", "Moved back to Unsorted") });
   } catch (err) {
     busy = false;

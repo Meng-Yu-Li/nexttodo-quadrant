@@ -14,9 +14,11 @@ Sort your tasks into four Eisenhower quadrants — Important & Urgent, Important
 
 6. **Add an optional widget**. Go to Plugins → Quadrant → Settings, turn on “Enable home screen widget” and save. On your phone, add NextTodo’s “Plugin cards” widget and choose Quadrant. On a computer, choose “Plugin cards” in the desktop widget or menu bar panel.
 
-The widget counts tasks across all visible folders. It previews one unsorted task and up to three per quadrant, ordered by due date and then task number. Smaller widgets show fewer titles and narrow ones use Q1–Q4. The page’s folder filter and Marks switch do not affect the widget.
+The widget counts unsorted tasks and tasks in each quadrant. It skips completed, dropped and paused tasks, archived folders and their descendants, and plugin folders hidden from the folder tree. Eligible tasks return to their original quadrants when restored. The widget previews one unsorted task and up to three per quadrant, ordered by due date and then task number. Smaller widgets show fewer rows and narrow ones use Q1–Q4. The board’s folder filter and Marks switch do not affect the widget.
 
-On Android and computers, tap the circle beside a task to complete it, or tap its title to open Quadrant. For repeating tasks, this completes only the current occurrence. Circles are hidden for read-only tasks, in counts-only mode and when space is tight. Tap Refresh to reload tasks and request a redraw. Tap elsewhere to open Quadrant. On Android, opening Quadrant or returning to its page also requests a redraw. Some Xiaomi launchers can keep an old image while the tap targets change. If the widget and board disagree, check and complete tasks on the board. Avoid tapping the circles again. On HarmonyOS, tapping the card opens the plugin. The updated card excludes completed and dropped tasks.
+On Android and computers, tap a circle to complete a ready task you can edit. For repeating tasks this completes only the current occurrence. Open the board to review waiting tasks. Tap Refresh to reload tasks, or tap a title or empty space to open Quadrant. On HarmonyOS, tapping the card opens the plugin.
+
+**Some Xiaomi launchers may show an older image with newer tap targets.** If the widget looks out of date, check and complete tasks on the board and turn off “Complete tasks directly from the widget”.
 
 ## Settings
 
@@ -26,11 +28,13 @@ Open Settings → Plugins → Quadrant to rename the four groups in Chinese and 
 
 Quadrant remembers your “Show task titles in the widget” preference, which defaults to on. When the widget is enabled, cards sync across your account. Task titles can appear on your home screen and in other plugins that can read cards. Turn off titles and save to include only group names and counts in the updated card.
 
+“Complete tasks directly from the widget” defaults to on. It requires the widget and task titles to be enabled. Turn it off and save to keep previews and Refresh, hide the circles and ignore completion requests from older cards. Hiding titles preserves this preference.
 **New tasks & Unsorted**
 
 - “Skip the quadrant prompt for new tasks” is off by default. When on and saved, new tasks do not open the quadrant dialog and stay Unsorted; file them later from details or the ⋮ menu. Turn it off to restore the prompt after each new task. The one-time “Skip” (which only affects tasks created before the moment you tapped it) still works.
 - “Show ‘Clear to unsorted’ entry” is on by default. When on, the details panel, ⋮ menu and picker dialog each offer a “Clear to unsorted” button, and a task can also be dragged onto the Unsorted area at the top to clear it (hover the collapsed header for about half a second to expand it). Clearing removes the task's quadrant record and updates its badge and calendar marks. When off, the buttons and drag-and-drop target are hidden and Unsorted does not accept drops; tasks can only be moved between quadrants.
 - “Collapse the Unsorted list by default” is on by default. The Unsorted section starts collapsed on first open; your manual expand/collapse choice is remembered. Turn the switch off to start expanded; manual changes are still remembered.
+
 
 ## Permissions
 

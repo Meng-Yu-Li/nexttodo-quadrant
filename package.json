@@ -10,7 +10,7 @@
     "test": "npm run build && node tests/unit.mjs && node tests/card.mjs"
   },
   "devDependencies": {
-    "@nexttodo/plugin": "1.7.0",
+    "@nexttodo/plugin": "1.8.0",
     "typescript": "^6.0.3",
     "vite": "^8.3.5"
   }

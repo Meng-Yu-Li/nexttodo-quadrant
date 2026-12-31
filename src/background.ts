@@ -1,6 +1,6 @@
 import { setupActions } from "./actions";
 import { CARD_NAME } from "./card";
-import { completeFromCard, refreshCard, requestSync, requestSyncSoon, startBackgroundSync, syncAfterChange } from "./sync";
+import { completeFromCard, refreshCard, requestSync, requestSyncSoon, startBackgroundSync } from "./sync";
 
 /* 后台入口：NextTodo 开着、没锁定时常驻运行，不显示界面。
  * 页面不打开时，别处新建/修改/同步来的事项也由这里对账补写星标、日历标记；
@@ -13,7 +13,7 @@ setupActions();
 const completing = new Map<string, Promise<void>>();
 nt.on("card.action", ({ card, action }) => {
   if (card !== CARD_NAME) return;
-  if (action === "refresh") return refreshCard();
+  if (action === "refresh") return refreshCard(true);
   if (!action.startsWith("done:")) return;
   const pending = completing.get(action);
   if (pending) return pending;
@@ -26,9 +26,8 @@ nt.on("card.refresh", () => refreshCard());
 const stop = startBackgroundSync();
 
 function soon() {
-  if (/Android/i.test(navigator.userAgent)) return syncAfterChange();
   // 退到桌面后计时器可能被暂停，收到的变更直接交给单飞队列。
-  if (document.hidden) return requestSync();
+  if (document.hidden || /Android/i.test(navigator.userAgent)) return requestSync();
   requestSyncSoon(400);
 }
 

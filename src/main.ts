@@ -655,7 +655,7 @@ function render() {
         "长按拖动换格；新建后会弹窗选格",
         "Long-press to drag; new tasks ask for a quadrant",
       ),
-    )}</span><span class="mono">QUADRANT v1.13.0</span></div>
+    )}</span><span class="mono">QUADRANT v1.13.1</span></div>
   </div>`;
   // 内容没变就别重建 DOM：不打断滚动、焦点和正在进行的拖拽。
   if (html === lastRenderedHtml) return;

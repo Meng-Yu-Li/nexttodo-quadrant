@@ -94,7 +94,7 @@
 
 ## 更新记录
 
-- **1.13.0** 在 1.12.0 的「清回待归类」开关上增加拖拽投放：自定义 pointer 拖拽的命中目标从四格扩大到待归类区（含折叠标题栏），新增 `DragDropTarget`/`dragCommitAction` 决策纯函数与 `clearTask()` 提交；拖拽中待归类高亮并显示投放提示，折叠态 dwell 320ms 自动展开。清回校验、删 key、对账、toast 抽为共享模块 `src/quadrant-command.ts`（`prepareClearToUnsorted`），agent `assign:"none"`、详情/⋮ 菜单/选格弹窗与拖拽共用同一链路；`showClearEntry` 关闭时待归类不命中、不高亮、松手无动作。`tests/unit.mjs` 覆盖投放决策与统一校验，`tests/card.mjs` 增补已完成/已放弃/只读事项的清回拦截。版本 1.12.0 → 1.13.0。
+- **1.13.1**（合并发布版；开发过程中临时标记为 1.13.0）在 1.12.0 的「清回待归类」开关上增加拖拽投放：自定义 pointer 拖拽的命中目标从四格扩大到待归类区（含折叠标题栏），新增 `DragDropTarget`/`dragCommitAction` 决策纯函数与 `clearTask()` 提交；拖拽中待归类高亮并显示投放提示，折叠态 dwell 320ms 自动展开。清回校验、删 key、对账、toast 抽为共享模块 `src/quadrant-command.ts`（`prepareClearToUnsorted`），agent `assign:"none"`、详情/⋮ 菜单/选格弹窗与拖拽共用同一链路；`showClearEntry` 关闭时待归类不命中、不高亮、松手无动作。`tests/unit.mjs` 覆盖投放决策与统一校验，`tests/card.mjs` 增补已完成/已放弃/只读事项的清回拦截。合并远端 `abf6d60` 的小组件刷新/归档过滤/桌面勾选（其自身版本号亦为 1.12.0）后统一收口为 1.13.1，`api` 保持 1.7、SDK 保持 1.8.0；版本 1.12.0 → 1.13.1。
 - **1.12.0** 使用 SDK 1.8.0，保留接口 1.7。加入可单独关闭的桌面勾选、归档过滤和总数摘要。复用文件夹索引，合并并发手动刷新，移除自动补画，优化中等高度的小组件。尚待真机核对实际桌面换图。
 - **1.12.0** 对应 issue #2 的三项设置：新增「新建时默认不弹窗选格」（`qd.config.defaultSkip`，默认关；开启后新事项留在待归类，可手动归类，不影响一次性跳过与去重）、「显示『清回待归类』入口」（`qd.config.showClearEntry`，默认开；详情、⋮ 菜单、选格弹窗新增清回入口，`writeQuadrant` 支持 `none`/`null`/`undefined` 删 key，与 agent `assign:"none"` 走同一对账路径，星标换中性待归类标、日历标记撤销）、「默认折叠『待归类』列表」（`qd.config.triageCollapsed`，默认折叠，手动切换持久化并与设置开关双向同步）。设置页新增「新建与待归类」分组，中英文案齐备；`tests/unit.mjs` 覆盖配置默认值、删 key 与 watch 守卫，`tests/card.mjs` 增补 `assign none` 端到端断言。版本 1.11.16 → 1.12.0。
 - **1.11.16** 对照官方「习惯打卡」插件处理首屏字体：看板、设置页、详情面板和选格对话框不再引用宿主注入的异步字体 `--nt-font`，改用系统字体栈，并移除 Android 字体预热。避免 WebView 等待字体文件时把文字画成空白，以及字体到达后整页字形变换。
